@@ -553,8 +553,16 @@ function serializeCtkm(data){
   };
 }
 function deserializeCtkm(obj){
+  // batDau/ketThuc vốn là Date — sau khi qua mạng (JSON.stringify/parse) sẽ
+  // chỉ còn là chuỗi ISO, phải chuyển lại về Date, nếu không mọi so sánh
+  // ngày (CTKM đang chạy/sắp chạy/đã hết) sẽ luôn sai -> danh sách rỗng.
+  const tongHop = obj.tongHop.map(p => ({
+    ...p,
+    batDau: p.batDau ? new Date(p.batDau) : null,
+    ketThuc: p.ketThuc ? new Date(p.ketThuc) : null
+  }));
   return {
-    tongHop: obj.tongHop,
+    tongHop,
     detailMap: new Map(obj.detailMap),
     groupMap: new Map(obj.groupMap.map(([k,v])=>[k, new Set(v)])),
     storeSet: new Set(obj.storeSet),
