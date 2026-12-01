@@ -6,6 +6,7 @@
 <title>Tra cứu CTKM &amp; Tồn kho</title>
 <script src="vendor/xlsx.full.min.js"></script>
 <script src="vendor/zxing-wasm.js"></script>
+<script src="config.js"></script>
 <style>
   :root{
     --ink:#152238;
@@ -38,8 +39,38 @@
   }
   .brand{display:flex;align-items:baseline;gap:8px;margin-bottom:10px;}
   .brand .dot{width:9px;height:9px;border-radius:50%;background:var(--coral);flex:none;}
-  .brand h1{font-size:16px;font-weight:800;letter-spacing:.2px;}
+  .brand h1{font-size:16px;font-weight:800;letter-spacing:.2px;flex:1;}
   .brand .sub{font-size:11px;color:#9fb0cc;font-weight:600;}
+  .brand .sync-btn{
+    background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.18);
+    color:#fff;border-radius:9px;width:30px;height:30px;font-size:14px;
+    display:flex;align-items:center;justify-content:center;flex:none;cursor:pointer;
+  }
+  .sync-status{font-size:10px;color:#9fb0cc;font-weight:600;margin-top:2px;}
+  .sync-status.err{color:var(--coral);}
+
+  /* ---- settings overlay ---- */
+  .settings-overlay{
+    position:fixed;inset:0;background:rgba(10,16,28,.55);z-index:90;
+    display:flex;align-items:flex-end;justify-content:center;
+  }
+  .settings-overlay.hidden{display:none;}
+  .settings-sheet{
+    background:var(--panel);width:100%;max-width:460px;border-radius:18px 18px 0 0;
+    padding:18px 18px calc(18px + var(--safe-bottom));
+  }
+  .settings-sheet h3{font-size:15px;font-weight:800;margin-bottom:6px;}
+  .settings-sheet p{font-size:12px;color:var(--muted);margin:0 0 12px;line-height:1.5;}
+  .settings-sheet input{
+    width:100%;border:1px solid var(--line);border-radius:10px;padding:11px 10px;
+    font-size:13px;margin-bottom:12px;box-sizing:border-box;
+  }
+  .settings-sheet .row{display:flex;gap:8px;}
+  .settings-sheet .row button{
+    flex:1;border:none;border-radius:10px;padding:11px;font-size:13.5px;font-weight:700;cursor:pointer;
+  }
+  .settings-sheet .btn-save{background:var(--ink);color:#fff;}
+  .settings-sheet .btn-close{background:var(--bg);color:var(--ink);}
 
   .store-row{display:flex;gap:8px;}
   select#storeSelect{
@@ -335,12 +366,28 @@
 <body>
 
 <header class="app-header">
-  <div class="brand"><span class="dot"></span><h1>Tra cứu CTKM &amp; Tồn kho</h1></div>
+  <div class="brand">
+    <span class="dot"></span><h1>Tra cứu CTKM &amp; Tồn kho</h1>
+    <button class="sync-btn" id="settingsBtn" title="Cài đặt kết nối">⚙️</button>
+  </div>
   <div class="store-row">
     <select id="storeSelect"><option value="">— Chọn cửa hàng —</option></select>
   </div>
   <div class="store-count" id="storeCount"></div>
+  <div class="sync-status" id="syncStatus"></div>
 </header>
+
+<div class="settings-overlay hidden" id="settingsOverlay">
+  <div class="settings-sheet">
+    <h3>Cài đặt kết nối đồng bộ</h3>
+    <p>Dán URL Web App (Apps Script) để CTKM/Tồn kho đồng bộ giữa các máy. Ai upload file mới cũng sẽ cập nhật cho mọi máy khác — không cần sửa code.</p>
+    <input type="text" id="settingsUrlInput" placeholder="https://script.google.com/macros/s/xxxxx/exec">
+    <div class="row">
+      <button class="btn-close" id="settingsCloseBtn">Đóng</button>
+      <button class="btn-save" id="settingsSaveBtn">Lưu &amp; đồng bộ ngay</button>
+    </div>
+  </div>
+</div>
 
 <section class="uploads" id="uploadsPanel">
   <div class="upload-card ctkm">
@@ -465,6 +512,155 @@ const state = {
 
 const $ = (sel) => document.querySelector(sel);
 const el = (tag, cls, html) => { const e=document.createElement(tag); if(cls) e.className=cls; if(html!==undefined) e.innerHTML=html; return e; };
+
+/* ============ ĐỒNG BỘ GIỮA CÁC MÁY (Apps Script Web App) ============
+   Máy nào upload file CTKM/Tồn kho mới cũng tự động đẩy (push) lên backend;
+   mọi máy khác mở app sẽ tự kiểm tra và tải (pull) bản mới nhất — không cần
+   tự upload lại file ở từng máy. Ai cũng được đẩy dữ liệu mới, không giới
+   hạn quyền. Nếu chưa cấu hình URL, app hoạt động y như trước (chỉ cục bộ
+   trên từng máy, qua IndexedDB) — tính năng đồng bộ là tuỳ chọn. */
+const SYNC_LS_KEY = "ctkm_sync_api_url";
+
+function syncApiUrl(){
+  const stored = localStorage.getItem(SYNC_LS_KEY);
+  if(stored && stored.trim()) return stored.trim();
+  if(typeof API_URL === "string" && API_URL.indexOf("PASTE_") !== 0) return API_URL.trim();
+  return "";
+}
+function syncConfigured(){ return syncApiUrl() !== ""; }
+
+function syncApiGet(params){
+  const qs = new URLSearchParams(params).toString();
+  return fetch(`${syncApiUrl()}?${qs}`).then(r=>r.json());
+}
+function syncApiPost(payload){
+  // text/plain tránh CORS preflight với Apps Script Web App (giống "Bàn giao")
+  return fetch(syncApiUrl(), {
+    method: "POST",
+    headers: { "Content-Type": "text/plain;charset=utf-8" },
+    body: JSON.stringify(payload)
+  }).then(r=>r.json());
+}
+
+/* Map/Set không tự JSON hoá được -> chuyển sang mảng để gửi/nhận qua mạng */
+function serializeCtkm(data){
+  return {
+    tongHop: data.tongHop,
+    detailMap: Array.from(data.detailMap.entries()),
+    groupMap: Array.from(data.groupMap.entries()).map(([k,v])=>[k, Array.from(v)]),
+    storeSet: Array.from(data.storeSet),
+    codeSet: Array.from(data.codeSet)
+  };
+}
+function deserializeCtkm(obj){
+  return {
+    tongHop: obj.tongHop,
+    detailMap: new Map(obj.detailMap),
+    groupMap: new Map(obj.groupMap.map(([k,v])=>[k, new Set(v)])),
+    storeSet: new Set(obj.storeSet),
+    codeSet: new Set(obj.codeSet)
+  };
+}
+function serializeTonKho(data){
+  return { rows: data.rows, storeSet: Array.from(data.storeSet) };
+}
+function deserializeTonKho(obj){
+  return { rows: obj.rows, storeSet: new Set(obj.storeSet) };
+}
+
+function setSyncStatus(text, isErr){
+  const elS = $("#syncStatus");
+  if(!elS) return;
+  elS.textContent = text || "";
+  elS.className = "sync-status" + (isErr ? " err" : "");
+}
+
+/* Đẩy dữ liệu vừa upload lên backend dùng chung. fire-and-forget nhưng vẫn
+   báo trạng thái cho người upload biết đã đồng bộ hay chưa. */
+async function pushToSync(type, fileName, serialized){
+  if(!syncConfigured()) return;
+  setSyncStatus("Đang đồng bộ " + (type==="ctkm"?"CTKM":"Tồn kho") + "...");
+  try{
+    const res = await syncApiPost({ action:"push", type, fileName, data: serialized });
+    if(!res.ok) throw new Error(res.error || "Lỗi không rõ");
+    // Dùng savedAt do server trả về (không phải giờ máy khách) để các máy
+    // so sánh "bản nào mới hơn" theo cùng 1 mốc thời gian thống nhất.
+    const savedAt = res.saved && res.saved.savedAt;
+    if(savedAt){
+      if(type==="ctkm") state.ctkmSavedAt = savedAt; else state.tonkhoSavedAt = savedAt;
+      if(type==="ctkm") await saveCtkmCache(fileName, state.ctkm, savedAt);
+      else await saveTonKhoCache(fileName, state.tonkho, savedAt);
+    }
+    setSyncStatus("Đã đồng bộ lúc " + formatHHMM(new Date()));
+  }catch(err){
+    console.error(err);
+    setSyncStatus("Đồng bộ lỗi — dữ liệu vẫn dùng được trên máy này", true);
+  }
+}
+
+function formatHHMM(d){
+  const p = n=>String(n).padStart(2,"0");
+  return `${p(d.getHours())}:${p(d.getMinutes())} ${p(d.getDate())}/${p(d.getMonth()+1)}`;
+}
+
+/* Kiểm tra backend có bản mới hơn cache trên máy này không (so theo savedAt);
+   nếu có thì tải về và cập nhật state + cache + UI. Gọi khi mở app, và khi
+   bấm "Lưu & đồng bộ ngay" trong màn Cài đặt. */
+async function checkAndPullSync(){
+  if(!syncConfigured()) return;
+  setSyncStatus("Đang kiểm tra dữ liệu mới...");
+  try{
+    const meta = await syncApiGet({ action:"meta" });
+    if(!meta.ok) throw new Error(meta.error || "Lỗi không rõ");
+
+    let pulledAny = false;
+
+    if(meta.ctkm && meta.ctkm.savedAt && (!state.ctkm || meta.ctkm.savedAt > (state.ctkmSavedAt||0))){
+      const res = await syncApiGet({ action:"pull", type:"ctkm" });
+      if(res.ok && res.data){
+        state.ctkm = deserializeCtkm(res.data);
+        state.ctkmSavedAt = res.savedAt;
+        await saveCtkmCache(res.fileName, state.ctkm, res.savedAt);
+        $("#ctkmMeta").textContent = `${res.fileName} · ${state.ctkm.tongHop.length} CTKM · đã đồng bộ ${formatHHMM(new Date(res.savedAt))}`;
+        pulledAny = true;
+      }
+    }
+
+    if(meta.tonkho && meta.tonkho.savedAt && (!state.tonkho || meta.tonkho.savedAt > (state.tonkhoSavedAt||0))){
+      const res = await syncApiGet({ action:"pull", type:"tonkho" });
+      if(res.ok && res.data){
+        state.tonkho = deserializeTonKho(res.data);
+        state.tonkhoIndex = buildInventoryIndex(state.tonkho.rows);
+        state.tonkhoSavedAt = res.savedAt;
+        await saveTonKhoCache(res.fileName, state.tonkho, res.savedAt);
+        $("#tonkhoMeta").textContent = `${res.fileName} · ${state.tonkho.rows.length} dòng · đã đồng bộ ${formatHHMM(new Date(res.savedAt))}`;
+        pulledAny = true;
+      }
+    }
+
+    refreshStoreOptions();
+    if(state.tab==="ctkm") renderCtkmTab(); else renderTonKhoTab();
+    renderScanSummary();
+    setSyncStatus(pulledAny ? "Đã cập nhật dữ liệu mới nhất" : "Dữ liệu đã là bản mới nhất");
+  }catch(err){
+    console.error(err);
+    setSyncStatus("Không kiểm tra được dữ liệu mới — dùng bản đã lưu trên máy", true);
+  }
+}
+
+/* ---- màn Cài đặt kết nối ---- */
+$("#settingsBtn").onclick = ()=>{
+  $("#settingsUrlInput").value = localStorage.getItem(SYNC_LS_KEY) || (syncConfigured() ? syncApiUrl() : "");
+  $("#settingsOverlay").classList.remove("hidden");
+};
+$("#settingsCloseBtn").onclick = ()=> $("#settingsOverlay").classList.add("hidden");
+$("#settingsOverlay").addEventListener("click",(e)=>{ if(e.target.id==="settingsOverlay") $("#settingsOverlay").classList.add("hidden"); });
+$("#settingsSaveBtn").onclick = async ()=>{
+  const val = $("#settingsUrlInput").value.trim();
+  if(val) localStorage.setItem(SYNC_LS_KEY, val);
+  $("#settingsOverlay").classList.add("hidden");
+  await checkAndPullSync();
+};
 
 /* ============ HELPERS ============ */
 // Một vài ô Bắt đầu/Kết thúc chứa NHIỀU ngày (chương trình lặp lại theo tuần),
@@ -696,9 +892,9 @@ async function idbGet(key){
   });
 }
 
-async function saveCtkmCache(fileName, data){
+async function saveCtkmCache(fileName, data, savedAt){
   try{
-    await idbSet("ctkm", { fileName, savedAt: Date.now(), data });
+    await idbSet("ctkm", { fileName, savedAt: savedAt || Date.now(), data });
     return true;
   }catch(e){
     console.warn("Không lưu được cache CTKM (IndexedDB):", e);
@@ -721,9 +917,9 @@ async function loadCtkmCache(){
    này và bị lưu thất bại âm thầm (đặc biệt trên app đã "Thêm vào Màn hình chính"
    trên iPhone, dữ liệu càng dễ mất khi thoát app). Chuyển sang IndexedDB (cùng
    database với CTKM) để lưu bền hơn, không giới hạn dung lượng như trên. */
-async function saveTonKhoCache(fileName, data){
+async function saveTonKhoCache(fileName, data, savedAt){
   try{
-    await idbSet("tonkho", { fileName, savedAt: Date.now(), data });
+    await idbSet("tonkho", { fileName, savedAt: savedAt || Date.now(), data });
     return true;
   }catch(e){
     console.warn("Không lưu được cache tồn kho (IndexedDB):", e);
@@ -1349,12 +1545,14 @@ $("#ctkmFile").onchange = async (e)=>{
   try{
     const data = await parseCTKMWorkbook(file);
     state.ctkm = data;
+    state.ctkmSavedAt = Date.now();
     $("#ctkmMeta").textContent = `${file.name} · ${data.tongHop.length} CTKM`;
-    const savedOk = await saveCtkmCache(file.name, data);
+    const savedOk = await saveCtkmCache(file.name, data, state.ctkmSavedAt);
     if(!savedOk) $("#ctkmMeta").textContent += " (không lưu được cache — dữ liệu chỉ dùng trong phiên này)";
     refreshStoreOptions();
     if(state.tab==="ctkm") renderCtkmTab();
     renderScanSummary();
+    pushToSync("ctkm", file.name, serializeCtkm(data));
   }catch(err){
     console.error(err);
     $("#ctkmMeta").textContent = "Lỗi đọc file: " + err.message;
@@ -1369,12 +1567,14 @@ $("#tonkhoFile").onchange = async (e)=>{
     const data = await parseTonKhoWorkbook(file);
     state.tonkho = data;
     state.tonkhoIndex = buildInventoryIndex(data.rows);
+    state.tonkhoSavedAt = Date.now();
     $("#tonkhoMeta").textContent = `${file.name} · ${data.rows.length} dòng`;
     refreshStoreOptions();
-    const savedOk = await saveTonKhoCache(file.name, data);
+    const savedOk = await saveTonKhoCache(file.name, data, state.tonkhoSavedAt);
     if(!savedOk) $("#tonkhoMeta").textContent += " (không lưu được cache — dữ liệu chỉ dùng trong phiên này)";
     if(state.tab==="tonkho") renderTonKhoTab();
     renderScanSummary();
+    pushToSync("tonkho", file.name, serializeTonKho(data));
   }catch(err){
     console.error(err);
     $("#tonkhoMeta").textContent = "Lỗi đọc file: " + err.message;
@@ -1803,17 +2003,15 @@ $("#exportGiftBtn").onclick = exportGiftInventory;
   const cachedCtkm = await loadCtkmCache();
   if(cachedCtkm){
     state.ctkm = cachedCtkm.data;
-    const d0 = new Date(cachedCtkm.savedAt);
-    const p0 = n=>String(n).padStart(2,"0");
-    $("#ctkmMeta").textContent = `${cachedCtkm.fileName} · ${cachedCtkm.data.tongHop.length} CTKM · đã lưu ${p0(d0.getHours())}:${p0(d0.getMinutes())} ${p0(d0.getDate())}/${p0(d0.getMonth()+1)}`;
+    state.ctkmSavedAt = cachedCtkm.savedAt;
+    $("#ctkmMeta").textContent = `${cachedCtkm.fileName} · ${cachedCtkm.data.tongHop.length} CTKM · đã lưu ${formatHHMM(new Date(cachedCtkm.savedAt))}`;
   }
   const cached = await loadTonKhoCache();
   if(cached){
     state.tonkho = cached.data;
     state.tonkhoIndex = buildInventoryIndex(cached.data.rows);
-    const d = new Date(cached.savedAt);
-    const p = n=>String(n).padStart(2,"0");
-    $("#tonkhoMeta").textContent = `${cached.fileName} · ${cached.data.rows.length} dòng · đã lưu ${p(d.getHours())}:${p(d.getMinutes())} ${p(d.getDate())}/${p(d.getMonth()+1)}`;
+    state.tonkhoSavedAt = cached.savedAt;
+    $("#tonkhoMeta").textContent = `${cached.fileName} · ${cached.data.rows.length} dòng · đã lưu ${formatHHMM(new Date(cached.savedAt))}`;
   }
   try{
     const savedStore = localStorage.getItem(STORE_PREF_KEY);
@@ -1821,6 +2019,10 @@ $("#exportGiftBtn").onclick = exportGiftInventory;
   }catch(e){}
   refreshStoreOptions();
   setTab("ctkm");
+
+  // Kiểm tra backend ngay khi mở app: nếu có bản mới hơn cache trên máy này
+  // (do máy khác vừa upload) thì tự tải về — không cần người dùng bấm gì.
+  checkAndPullSync();
 })();
 
 })();
