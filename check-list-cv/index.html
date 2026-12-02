@@ -1,0 +1,405 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1, viewport-fit=cover">
+<title>Check List CV</title>
+<script src="config.js"></script>
+<style>
+  :root{
+    --ink:#152238; --panel:#ffffff; --bg:#eef1f6; --line:#dde3ee; --muted:#67748f;
+    --coral:#ff6f8e; --mint:#1fb6a6; --today:#fff6cf; --today-line:#f0d978;
+    --safe-top:env(safe-area-inset-top,0px); --safe-bottom:env(safe-area-inset-bottom,0px);
+  }
+  *{box-sizing:border-box;}
+  body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;background:var(--bg);color:var(--ink);}
+  header.app-header{
+    background:var(--ink);color:#fff;padding:calc(12px + var(--safe-top)) 14px 10px;
+    position:sticky;top:0;z-index:20;
+  }
+  .brand{display:flex;align-items:center;gap:8px;}
+  .brand .dot{width:9px;height:9px;border-radius:50%;background:var(--coral);flex:none;}
+  .brand h1{font-size:16px;font-weight:800;flex:1;margin:0;}
+  .icon-btn{
+    background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.18);color:#fff;
+    border-radius:9px;width:32px;height:32px;font-size:14px;display:flex;align-items:center;
+    justify-content:center;flex:none;cursor:pointer;margin-left:6px;
+  }
+
+  .day-list{max-width:620px;margin:0 auto;padding:12px 10px calc(30px + var(--safe-bottom));}
+  .day-card{background:var(--panel);border:1px solid var(--line);border-radius:14px;margin-bottom:14px;overflow:hidden;}
+  .day-card.today{border-color:var(--today-line);box-shadow:0 0 0 2px var(--today-line) inset;}
+  .day-head{background:#f5f7fb;padding:10px 14px;display:flex;align-items:baseline;gap:8px;border-bottom:1px solid var(--line);}
+  .day-card.today .day-head{background:var(--today);}
+  .day-head .d{font-weight:800;font-size:14.5px;}
+  .day-head .w{font-size:12px;color:var(--muted);font-weight:700;}
+  .day-head .today-tag{margin-left:auto;font-size:10.5px;background:var(--coral);color:#fff;border-radius:7px;padding:2px 7px;font-weight:700;}
+
+  .sec{padding:10px 14px;border-bottom:1px solid var(--line);}
+  .sec:last-child{border-bottom:none;}
+  .sec h4{margin:0 0 7px;font-size:11.5px;color:var(--muted);text-transform:uppercase;letter-spacing:.3px;font-weight:800;}
+  .chk-row{display:flex;align-items:center;gap:8px;padding:4px 0;font-size:13.5px;}
+  .chk-row input[type=checkbox]{width:17px;height:17px;flex:none;}
+  .chk-row.done span{text-decoration:line-through;color:var(--muted);}
+  .item-row{display:flex;align-items:center;gap:8px;padding:4px 0;font-size:13.5px;}
+  .item-row .txt{flex:1;word-break:break-word;}
+  .item-row.done .txt{text-decoration:line-through;color:var(--muted);}
+  .item-row .del{color:var(--coral);font-size:15px;cursor:pointer;flex:none;padding:0 2px;}
+  .auto-row{display:flex;align-items:center;gap:7px;padding:4px 0;font-size:13px;color:#0f7a6e;background:#eafaf6;border-radius:7px;padding:5px 8px;margin-bottom:3px;}
+  .add-row{display:flex;gap:6px;margin-top:6px;}
+  .add-row input{flex:1;border:1px solid var(--line);border-radius:8px;padding:7px 9px;font-size:13px;}
+  .add-row button{border:none;background:var(--ink);color:#fff;border-radius:8px;padding:7px 12px;font-size:13px;font-weight:700;cursor:pointer;}
+  .empty-hint{font-size:12px;color:var(--muted);padding:3px 0;}
+
+  .loading-msg{text-align:center;color:var(--muted);font-size:12.5px;padding:12px;}
+
+  /* overlay chung cho Cài đặt & Cấu hình */
+  .overlay{position:fixed;inset:0;background:rgba(10,16,28,.55);z-index:90;display:flex;align-items:flex-end;justify-content:center;}
+  .overlay.hidden{display:none;}
+  .sheet{background:var(--panel);width:100%;max-width:520px;max-height:85vh;overflow:auto;border-radius:18px 18px 0 0;padding:18px 18px calc(18px + var(--safe-bottom));}
+  .sheet h3{font-size:15px;font-weight:800;margin:0 0 6px;}
+  .sheet p{font-size:12px;color:var(--muted);margin:0 0 10px;line-height:1.5;}
+  .sheet label{font-size:12px;font-weight:700;color:var(--muted);display:block;margin:10px 0 4px;}
+  .sheet input, .sheet textarea{width:100%;border:1px solid var(--line);border-radius:10px;padding:10px;font-size:13px;box-sizing:border-box;font-family:inherit;}
+  .sheet textarea{min-height:70px;resize:vertical;}
+  .sheet .row{display:flex;gap:8px;margin-top:14px;}
+  .sheet .row button{flex:1;border:none;border-radius:10px;padding:11px;font-size:13.5px;font-weight:700;cursor:pointer;}
+  .btn-save{background:var(--ink);color:#fff;}
+  .btn-close{background:var(--bg);color:var(--ink);}
+</style>
+</head>
+<body>
+
+<header class="app-header">
+  <div class="brand">
+    <span class="dot"></span><h1>Check List CV</h1>
+    <button class="icon-btn" id="configBtn" title="Cấu hình CV định kỳ">🗓️</button>
+    <button class="icon-btn" id="settingsBtn" title="Cài đặt kết nối">⚙️</button>
+  </div>
+</header>
+
+<div class="day-list" id="dayList">
+  <div class="loading-msg" id="topLoading">Đang tải...</div>
+</div>
+
+<!-- Cài đặt kết nối -->
+<div class="overlay hidden" id="settingsOverlay">
+  <div class="sheet">
+    <h3>Cài đặt kết nối</h3>
+    <p>Dán URL Web App để đồng bộ giữa các máy, và URL của tool "Tra cứu CTKM" để tự lấy ngày CT mới/kết thúc.</p>
+    <label>URL backend Check List CV</label>
+    <input type="text" id="apiUrlInput" placeholder="https://script.google.com/macros/s/xxxxx/exec">
+    <label>URL backend Tra cứu CTKM (tuỳ chọn)</label>
+    <input type="text" id="ctkmUrlInput" placeholder="https://script.google.com/macros/s/yyyyy/exec">
+    <div class="row">
+      <button class="btn-close" id="settingsCloseBtn">Đóng</button>
+      <button class="btn-save" id="settingsSaveBtn">Lưu &amp; tải lại</button>
+    </div>
+  </div>
+</div>
+
+<!-- Cấu hình CV định kỳ -->
+<div class="overlay hidden" id="configOverlay">
+  <div class="sheet">
+    <h3>Cấu hình CV định kỳ</h3>
+    <p>Mỗi dòng là 1 việc. Áp dụng cho mọi tuần sau — ngày đã chốt trước đó không bị đổi.</p>
+    <div id="configGroupsWrap"></div>
+    <div class="row">
+      <button class="btn-close" id="configCloseBtn">Đóng</button>
+      <button class="btn-save" id="configSaveBtn">Lưu cấu hình</button>
+    </div>
+  </div>
+</div>
+
+<script>
+(function(){
+"use strict";
+
+const $ = (sel, root) => (root||document).querySelector(sel);
+const el = (tag, cls, html) => { const e=document.createElement(tag); if(cls) e.className=cls; if(html!==undefined) e.innerHTML=html; return e; };
+
+/* ============ kết nối ============ */
+const LS_API = "clcv_api_url";
+const LS_CTKM = "clcv_ctkm_api_url";
+
+function apiUrl(){
+  const s = localStorage.getItem(LS_API);
+  if(s && s.trim()) return s.trim();
+  if(typeof API_URL==="string" && API_URL.indexOf("PASTE_")!==0) return API_URL.trim();
+  return "";
+}
+function ctkmApiUrl(){
+  const s = localStorage.getItem(LS_CTKM);
+  if(s && s.trim()) return s.trim();
+  if(typeof CTKM_API_URL==="string" && CTKM_API_URL.indexOf("PASTE_")!==0) return CTKM_API_URL.trim();
+  return "";
+}
+function apiGet(params){
+  const qs = new URLSearchParams(params).toString();
+  return fetch(`${apiUrl()}?${qs}`).then(r=>r.json());
+}
+function apiPost(payload){
+  return fetch(apiUrl(), { method:"POST", headers:{"Content-Type":"text/plain;charset=utf-8"}, body: JSON.stringify(payload) }).then(r=>r.json());
+}
+function ctkmApiGet(params){
+  const qs = new URLSearchParams(params).toString();
+  return fetch(`${ctkmApiUrl()}?${qs}`).then(r=>r.json());
+}
+
+/* ============ ngày tháng ============ */
+function fmtISO(d){ const p=n=>String(n).padStart(2,"0"); return `${d.getFullYear()}-${p(d.getMonth()+1)}-${p(d.getDate())}`; }
+function fmtVN(dateStr){ const [y,m,d]=dateStr.split("-"); return `${d}/${m}/${y}`; }
+function addDaysStr(dateStr, n){ const d=new Date(dateStr+"T00:00:00"); d.setDate(d.getDate()+n); return fmtISO(d); }
+function todayStr(){ return fmtISO(new Date()); }
+
+/* ============ state ============ */
+const state = {
+  order: [],          // mảng dateStr tăng dần, các ngày đã tải
+  days: new Map(),     // dateStr -> day payload từ server
+  ctkmByDate: new Map(), // dateStr -> {start:[ten..], end:[ten..]}
+  loadingMore: false,
+  groupConfig: null
+};
+
+const WINDOW_BEFORE = 2, WINDOW_AFTER = 2, LOAD_CHUNK = 5;
+
+/* ============ CTKM tự động ============ */
+async function loadCtkmIndex(){
+  if(!ctkmApiUrl()) return;
+  try{
+    const res = await ctkmApiGet({ action:"pull", type:"ctkm" });
+    if(!res.ok || !res.data || !res.data.tongHop) return;
+    const idx = new Map();
+    res.data.tongHop.forEach(p=>{
+      const ten = p.ten || p.tenCTKM || p.name || "CTKM";
+      if(p.batDau){ const k=String(p.batDau).slice(0,10); if(!idx.has(k)) idx.set(k,{start:[],end:[]}); idx.get(k).start.push(ten); }
+      if(p.ketThuc){ const k=String(p.ketThuc).slice(0,10); if(!idx.has(k)) idx.set(k,{start:[],end:[]}); idx.get(k).end.push(ten); }
+    });
+    state.ctkmByDate = idx;
+  }catch(err){ console.error("CTKM auto-link lỗi:", err); }
+}
+
+/* ============ render ============ */
+function renderChecklistSection(day){
+  const wrap = el("div","sec");
+  wrap.appendChild(el("h4",null,"CV định kỳ"));
+  if(!day.checklist.length) wrap.appendChild(el("div","empty-hint","Chưa có mục nào — cấu hình ở 🗓️"));
+  day.checklist.forEach((c,idx)=>{
+    const row = el("label","chk-row"+(c.done?" done":""));
+    const cb = el("input"); cb.type="checkbox"; cb.checked=!!c.done;
+    cb.onchange = async ()=>{
+      c.done = cb.checked;
+      row.className = "chk-row"+(c.done?" done":"");
+      try{ await apiPost({ action:"saveChecklist", date: day.date, checklist: day.checklist }); }
+      catch(e){ console.error(e); }
+    };
+    row.appendChild(cb);
+    row.appendChild(el("span",null,c.item));
+    wrap.appendChild(row);
+  });
+  return wrap;
+}
+
+function renderItemRow(day, type, item){
+  const row = el("div","item-row"+(item.done?" done":""));
+  const cb = el("input"); cb.type="checkbox"; cb.checked=!!item.done;
+  cb.onchange = async ()=>{
+    item.done = cb.checked;
+    row.className = "item-row"+(item.done?" done":"");
+    try{ await apiPost({ action:"toggleItem", id:item.id, done:item.done }); }catch(e){ console.error(e); }
+  };
+  const txt = el("span","txt", escapeHtml(item.text));
+  const del = el("span","del","✕");
+  del.onclick = async ()=>{
+    row.remove();
+    day.items[type] = day.items[type].filter(i=>i.id!==item.id);
+    try{ await apiPost({ action:"deleteItem", id:item.id }); }catch(e){ console.error(e); }
+  };
+  row.appendChild(cb); row.appendChild(txt); row.appendChild(del);
+  return row;
+}
+
+function escapeHtml(s){ return String(s).replace(/[&<>"']/g, c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])); }
+
+function renderItemsSection(day, type, title, autoLines){
+  const wrap = el("div","sec");
+  wrap.appendChild(el("h4",null,title));
+  (autoLines||[]).forEach(t=> wrap.appendChild(el("div","auto-row","🔄 "+escapeHtml(t))) );
+  const list = el("div");
+  (day.items[type]||[]).forEach(item=> list.appendChild(renderItemRow(day, type, item)) );
+  wrap.appendChild(list);
+
+  const addRow = el("div","add-row");
+  const input = el("input"); input.type="text"; input.placeholder="Thêm dòng...";
+  const btn = el("button",null,"Thêm");
+  const doAdd = async ()=>{
+    const text = input.value.trim();
+    if(!text) return;
+    input.value="";
+    try{
+      const res = await apiPost({ action:"addItem", date:day.date, type, text });
+      if(res.ok){ day.items[type].push(res.item); list.appendChild(renderItemRow(day,type,res.item)); }
+    }catch(e){ console.error(e); }
+  };
+  btn.onclick = doAdd;
+  input.onkeydown = (e)=>{ if(e.key==="Enter") doAdd(); };
+  addRow.appendChild(input); addRow.appendChild(btn);
+  wrap.appendChild(addRow);
+  return wrap;
+}
+
+function renderDayCard(day){
+  const card = el("div","day-card"+(day.isToday?" today":""));
+  card.id = "day-"+day.date;
+  const head = el("div","day-head");
+  head.appendChild(el("span","d", fmtVN(day.date)));
+  head.appendChild(el("span","w", day.weekday));
+  if(day.isToday) head.appendChild(el("span","today-tag","HÔM NAY"));
+  card.appendChild(head);
+
+  card.appendChild(renderChecklistSection(day));
+
+  const ctkmAuto = state.ctkmByDate.get(day.date);
+  const autoLines = [];
+  if(ctkmAuto){
+    ctkmAuto.start.forEach(t=> autoLines.push("CT mới: "+t));
+    ctkmAuto.end.forEach(t=> autoLines.push("CT kết thúc: "+t));
+  }
+  card.appendChild(renderItemsSection(day, "ctkm", "CTKM", autoLines));
+  card.appendChild(renderItemsSection(day, "deadline", "Deadline", null));
+  card.appendChild(renderItemsSection(day, "phatsinh", "Phát sinh", null));
+
+  return card;
+}
+
+function rerenderAll(){
+  const list = $("#dayList");
+  list.innerHTML = "";
+  state.order.forEach(d=> list.appendChild(renderDayCard(state.days.get(d))) );
+}
+
+/* ============ tải dữ liệu ============ */
+async function fetchRange(from, to){
+  const res = await apiGet({ action:"range", from, to });
+  if(!res.ok) throw new Error(res.error||"Lỗi tải dữ liệu");
+  return res.days;
+}
+
+async function loadInitial(){
+  if(!apiUrl()){
+    $("#dayList").innerHTML = '<div class="loading-msg">Chưa cấu hình kết nối — bấm ⚙️ để nhập URL backend.</div>';
+    return;
+  }
+  const t = todayStr();
+  const from = addDaysStr(t, -WINDOW_BEFORE), to = addDaysStr(t, WINDOW_AFTER);
+  $("#dayList").innerHTML = '<div class="loading-msg">Đang tải...</div>';
+  try{
+    await loadCtkmIndex();
+    const days = await fetchRange(from, to);
+    days.forEach(d=>{ state.days.set(d.date, d); state.order.push(d.date); });
+    rerenderAll();
+    const todayEl = $("#day-"+t);
+    if(todayEl) todayEl.scrollIntoView({ block:"center" });
+  }catch(err){
+    console.error(err);
+    $("#dayList").innerHTML = '<div class="loading-msg">Không tải được dữ liệu — kiểm tra lại URL ở ⚙️.</div>';
+  }
+}
+
+async function loadMoreBefore(){
+  if(state.loadingMore || !state.order.length) return;
+  state.loadingMore = true;
+  const earliest = state.order[0];
+  const to = addDaysStr(earliest, -1);
+  const from = addDaysStr(to, -(LOAD_CHUNK-1));
+  try{
+    const prevHeight = document.body.scrollHeight;
+    const days = await fetchRange(from, to);
+    days.forEach(d=>{ if(!state.days.has(d.date)){ state.days.set(d.date,d); } });
+    state.order = days.map(d=>d.date).filter(d=>!state.order.includes(d)).concat(state.order);
+    rerenderAll();
+    window.scrollTo(0, document.body.scrollHeight - prevHeight);
+  }catch(e){ console.error(e); }
+  state.loadingMore = false;
+}
+
+async function loadMoreAfter(){
+  if(state.loadingMore || !state.order.length) return;
+  state.loadingMore = true;
+  const latest = state.order[state.order.length-1];
+  const from = addDaysStr(latest, 1);
+  const to = addDaysStr(from, LOAD_CHUNK-1);
+  try{
+    const days = await fetchRange(from, to);
+    days.forEach(d=>{ if(!state.days.has(d.date)){ state.days.set(d.date,d); state.order.push(d.date); } });
+    rerenderAll();
+  }catch(e){ console.error(e); }
+  state.loadingMore = false;
+}
+
+window.addEventListener("scroll", ()=>{
+  if(window.scrollY < 300) loadMoreBefore();
+  if(window.scrollY + window.innerHeight > document.body.scrollHeight - 400) loadMoreAfter();
+});
+
+/* ============ Cài đặt kết nối ============ */
+$("#settingsBtn").onclick = ()=>{
+  $("#apiUrlInput").value = localStorage.getItem(LS_API) || (apiUrl()||"");
+  $("#ctkmUrlInput").value = localStorage.getItem(LS_CTKM) || (ctkmApiUrl()||"");
+  $("#settingsOverlay").classList.remove("hidden");
+};
+$("#settingsCloseBtn").onclick = ()=> $("#settingsOverlay").classList.add("hidden");
+$("#settingsOverlay").addEventListener("click",(e)=>{ if(e.target.id==="settingsOverlay") $("#settingsOverlay").classList.add("hidden"); });
+$("#settingsSaveBtn").onclick = ()=>{
+  const a = $("#apiUrlInput").value.trim(), c = $("#ctkmUrlInput").value.trim();
+  if(a) localStorage.setItem(LS_API, a);
+  if(c) localStorage.setItem(LS_CTKM, c);
+  $("#settingsOverlay").classList.add("hidden");
+  state.order = []; state.days.clear();
+  loadInitial();
+};
+
+/* ============ Cấu hình CV định kỳ ============ */
+const GROUP_LABELS = { T2T4:"Thứ 2 - Thứ 4", T5:"Thứ 5", T6:"Thứ 6", T7:"Thứ 7", CN:"Chủ nhật" };
+$("#configBtn").onclick = async ()=>{
+  $("#configOverlay").classList.remove("hidden");
+  const wrap = $("#configGroupsWrap");
+  wrap.innerHTML = '<div class="loading-msg">Đang tải...</div>';
+  try{
+    const res = await apiGet({ action:"config" });
+    if(!res.ok) throw new Error(res.error);
+    state.groupConfig = res.items;
+    wrap.innerHTML = "";
+    ["T2T4","T5","T6","T7","CN"].forEach(g=>{
+      const label = el("label",null, GROUP_LABELS[g]);
+      const ta = el("textarea"); ta.id = "cfg-"+g;
+      ta.value = (res.items[g]||[]).join("\n");
+      wrap.appendChild(label); wrap.appendChild(ta);
+    });
+  }catch(err){
+    wrap.innerHTML = '<div class="loading-msg">Không tải được cấu hình — kiểm tra ⚙️.</div>';
+  }
+};
+$("#configCloseBtn").onclick = ()=> $("#configOverlay").classList.add("hidden");
+$("#configOverlay").addEventListener("click",(e)=>{ if(e.target.id==="configOverlay") $("#configOverlay").classList.add("hidden"); });
+$("#configSaveBtn").onclick = async ()=>{
+  const groups = {};
+  ["T2T4","T5","T6","T7","CN"].forEach(g=>{
+    const ta = $("#cfg-"+g);
+    groups[g] = ta ? ta.value.split("\n").map(s=>s.trim()).filter(Boolean) : [];
+  });
+  try{
+    await apiPost({ action:"saveConfig", groups });
+    $("#configOverlay").classList.add("hidden");
+    state.order = []; state.days.clear();
+    loadInitial();
+  }catch(e){ console.error(e); }
+};
+
+/* ============ khởi động ============ */
+loadInitial();
+
+})();
+</script>
+</body>
+</html>
