@@ -213,25 +213,60 @@ const state = {
   ctkmByDate: new Map()
 };
 const CHUNK = 14;                 // mỗi lần tải thêm 14 ngày
-const INIT_BEFORE = 3, INIT_AFTER = 10;
+const INIT_BEFORE = 2, INIT_AFTER = 6;       // khung đầu nhỏ cho nhanh, phần còn lại tải dần khi cuộn
 const LIMIT_DAYS = 400;           // không cuộn quá ±400 ngày quanh hôm nay
 const WEEKDAYS = ["Chủ nhật","Thứ 2","Thứ 3","Thứ 4","Thứ 5","Thứ 6","Thứ 7"];
 function weekdayOf(ds){ return WEEKDAYS[new Date(ds+"T00:00:00").getDay()]; }
 function listDates(from,to){ const out=[]; for(let d=from; d<=to; d=addDaysStr(d,1)) out.push(d); return out; }
 
 /* ============ CTKM — chỉ đếm số lượng ============ */
+/* Chuyển 1 giá trị ngày bất kỳ từ backend về "YYYY-MM-DD" theo giờ Việt Nam.
+   (Chuỗi ISO có "Z" là giờ UTC: 00:00 ngày 3 giờ VN = 17:00 ngày 2 UTC -> trước đây bị tính nhầm về ngày 2.) */
+function vnDate(d){
+  return new Intl.DateTimeFormat("en-CA",{timeZone:"Asia/Ho_Chi_Minh",year:"numeric",month:"2-digit",day:"2-digit"}).format(d);
+}
+function ctkmDateKey(v){
+  if(v===null || v===undefined || v==="") return null;
+  if(v instanceof Date) return isNaN(v) ? null : vnDate(v);
+  const s = String(v).trim();
+  if(/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+  if(/^\d{4}-\d{2}-\d{2}[T ]/.test(s)){
+    if(/(Z|[+-]\d{2}:?\d{2})$/.test(s)){ const d = new Date(s.replace(" ","T")); if(!isNaN(d)) return vnDate(d); }
+    return s.slice(0,10);                         // không có múi giờ: lấy đúng phần ngày
+  }
+  const m = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/);
+  if(m) return `${m[3]}-${m[2].padStart(2,"0")}-${m[1].padStart(2,"0")}`;
+  const d = new Date(s); return isNaN(d) ? null : vnDate(d);
+}
+
+/* ---- lưu tạm trên máy để mở lên là có ngay, rồi cập nhật ngầm ---- */
+const LS_CTKM_CACHE = "clcv_ctkm_cache_v1", LS_DAYS_CACHE = "clcv_days_cache_v1";
+function lsGet(k){ try{ return JSON.parse(localStorage.getItem(k)||"null"); }catch(e){ return null; } }
+function lsSet(k,v){ try{ localStorage.setItem(k, JSON.stringify(v)); }catch(e){} }
+
+function loadCtkmFromCache(){
+  const c = lsGet(LS_CTKM_CACHE);
+  if(c && c.url === ctkmApiUrl() && c.idx){ state.ctkmByDate = new Map(Object.entries(c.idx)); return true; }
+  return false;
+}
 async function loadCtkmIndex(){
-  if(!ctkmApiUrl()) return;
+  if(!ctkmApiUrl()) return false;
   try{
     const res = await ctkmApiGet({ action:"pull", type:"ctkm" });
-    if(!res.ok || !res.data || !res.data.tongHop) return;
+    if(!res.ok || !res.data || !res.data.tongHop) return false;
     const idx = new Map();
-    res.data.tongHop.forEach(p=>{
-      if(p.batDau){ const k=String(p.batDau).slice(0,10); if(!idx.has(k)) idx.set(k,{start:0,end:0}); idx.get(k).start++; }
-      if(p.ketThuc){ const k=String(p.ketThuc).slice(0,10); if(!idx.has(k)) idx.set(k,{start:0,end:0}); idx.get(k).end++; }
-    });
+    const bump = (k,f)=>{ if(!k) return; if(!idx.has(k)) idx.set(k,{start:0,end:0}); idx.get(k)[f]++; };
+    res.data.tongHop.forEach(p=>{ bump(ctkmDateKey(p.batDau),"start"); bump(ctkmDateKey(p.ketThuc),"end"); });
     state.ctkmByDate = idx;
-  }catch(err){ console.error("CTKM auto-link lỗi:", err); }
+    lsSet(LS_CTKM_CACHE, { url: ctkmApiUrl(), idx: Object.fromEntries(idx) });
+    return true;
+  }catch(err){ console.error("CTKM auto-link lỗi:", err); return false; }
+}
+function refreshCtkmCells(){
+  state.days.forEach((day,ds)=>{
+    const tr = state.rows.get(ds); if(!tr || tr.classList.contains("skel")) return;
+    const old = tr.querySelector("td.col-ctkm"); if(old) old.replaceWith(renderCtkmCell(day));
+  });
 }
 
 /* ============ render từng ô ============ */
@@ -244,7 +279,7 @@ function renderChecklistCell(day){
     const row = el("label","chk-row"+(c.done?" done":""));
     const cb = el("input"); cb.type="checkbox"; cb.checked=!!c.done;
     cb.onchange = async ()=>{
-      c.done = cb.checked;
+      c.done = cb.checked; persistDays();
       row.className = "chk-row"+(c.done?" done":"");
       try{ await apiPost({ action:"saveChecklist", date: day.date, checklist: day.checklist }); }catch(e){ console.error(e); }
     };
@@ -258,7 +293,7 @@ function renderItemRow(day, type, item){
   const row = el("div","item-row"+(item.done?" done":""));
   const cb = el("input"); cb.type="checkbox"; cb.checked=!!item.done;
   cb.onchange = async ()=>{
-    item.done = cb.checked;
+    item.done = cb.checked; persistDays();
     row.className = "item-row"+(item.done?" done":"");
     try{ await apiPost({ action:"toggleItem", id:item.id, done:item.done }); }catch(e){ console.error(e); }
   };
@@ -266,7 +301,7 @@ function renderItemRow(day, type, item){
   const del = el("span","del","✕");
   del.onclick = async ()=>{
     row.remove();
-    day.items[type] = day.items[type].filter(i=>i.id!==item.id);
+    day.items[type] = day.items[type].filter(i=>i.id!==item.id); persistDays();
     try{ await apiPost({ action:"deleteItem", id:item.id }); }catch(e){ console.error(e); }
   };
   row.appendChild(cb); row.appendChild(txt); row.appendChild(del);
@@ -288,7 +323,7 @@ function renderItemsCell(day, type){
     input.value="";
     try{
       const res = await apiPost({ action:"addItem", date:day.date, type, text });
-      if(res.ok){ day.items[type].push(res.item); list.appendChild(renderItemRow(day,type,res.item)); }
+      if(res.ok){ day.items[type].push(res.item); persistDays(); list.appendChild(renderItemRow(day,type,res.item)); }
     }catch(e){ console.error(e); }
   };
   btn.onclick = doAdd;
@@ -302,9 +337,14 @@ function renderCtkmCell(day){
   const td = el("td","col-ctkm");
   const c = state.ctkmByDate.get(day.date);
   const start = c ? c.start : 0, end = c ? c.end : 0;
+  if(!start && !end) return td;                   // ngày không có CT mới/kết thúc: không hiển thị gì
+  const parts = [];
+  if(start) parts.push(`<b>${start}</b> CT mới`);
+  if(end) parts.push(`<b>${end}</b> CT kết thúc`);
   const a = el("a","ctkm-note");
-  a.href = ctkmSiteUrl();
-  a.innerHTML = `<span><b>${start}</b> CT mới · <b>${end}</b> CT kết thúc</span><span class="chev">Xem tại Tra cứu CTKM ›</span>`;
+  a.href = ctkmSiteUrl(); a.target = "_self";
+  a.onclick = (e)=>{ e.preventDefault(); location.href = a.href; };   // chuyển ngay trong tab hiện tại
+  a.innerHTML = `<span>${parts.join(" · ")}</span><span class="chev">Xem tại Tra cứu CTKM ›</span>`;
   td.appendChild(a);
   return td;
 }
@@ -378,18 +418,35 @@ function setSkelText(ds, text, retry){
   if(retry){ const b = el("button","retry","Thử lại"); b.onclick = retry; msg.appendChild(b); }
 }
 
-function applyDays(dates, retry){
+let persistT = null;
+function doPersist(){
+  const t = todayStr(), from = addDaysStr(t,-INIT_BEFORE), to = addDaysStr(t,INIT_AFTER), out = {};
+  state.days.forEach((d,k)=>{ if(k >= from && k <= to) out[k] = d; });
+  if(Object.keys(out).length) lsSet(LS_DAYS_CACHE, { url: apiUrl(), days: out });
+}
+function persistDays(){                    // tối đa 1 lần lưu mỗi 0,6s, luôn lưu bản mới nhất
+  if(persistT) return;
+  persistT = setTimeout(()=>{ persistT = null; doPersist(); }, 600);
+}
+window.addEventListener("pagehide", doPersist);
+document.addEventListener("visibilitychange", ()=>{ if(document.visibilityState === "hidden") doPersist(); });
+
+/* Đưa dữ liệu mới vào bảng: ngày không đổi thì giữ nguyên dòng; ngày đổi thì thay dòng
+   (trừ dòng bạn đang gõ dở). Trả về false nếu có ngày không có dữ liệu. */
+function mergeFresh(arr, dates, retry){
   let missing = false;
   withAnchor(()=>{
-    dates.forEach(ds=>{
-      const old = state.rows.get(ds); if(!old) return;
-      const day = state.days.get(ds);
-      if(!day){ missing = true; setSkelText(ds, "Không có dữ liệu", retry); return; }
-      const tr = renderDayRow(day);
-      old.replaceWith(tr); state.rows.set(ds, tr);
+    arr.forEach(fresh=>{
+      const ds = fresh.date, tr = state.rows.get(ds); if(!tr) return;
+      const old = state.days.get(ds);
+      if(old && JSON.stringify(old) === JSON.stringify(fresh)) return;
+      if(old && tr.contains(document.activeElement)) return;
+      state.days.set(ds, fresh);
+      const nt = renderDayRow(fresh); tr.replaceWith(nt); state.rows.set(ds, nt);
     });
+    dates.forEach(ds=>{ if(!state.days.get(ds)){ missing = true; setSkelText(ds, "Không có dữ liệu", retry); } });
   });
-  measureRowH();
+  measureRowH(); persistDays();
   return !missing;
 }
 
@@ -400,8 +457,7 @@ async function loadChunk(from, to, dir, dates){
   try{
     const arr = await fetchRange(from, to);
     if(gen !== state.gen) return;
-    arr.forEach(d=> state.days.set(d.date, d));
-    if(!applyDays(dates, retry)) state.error[dir] = true;
+    if(!mergeFresh(arr, dates, retry)) state.error[dir] = true;
   }catch(err){
     if(gen !== state.gen) return;
     console.error(err);
@@ -461,40 +517,63 @@ function scrollByRow(dir){
   scrollToDate(rows[target].dataset.date, true);
 }
 
-async function loadInitial(){
+async function loadInitial(skipCache){
   const gen = ++state.gen;
   state.rows.clear(); state.days.clear(); body.innerHTML = "";
   state.first = state.last = null;
   state.loading.up = state.loading.down = false; state.error.up = state.error.down = false;
+  if(skipCache){
+    state.ctkmByDate = new Map();
+    try{ localStorage.removeItem(LS_DAYS_CACHE); localStorage.removeItem(LS_CTKM_CACHE); }catch(e){}
+  }
   if(!apiUrl()){
     body.innerHTML = '<tr><td colspan="5" class="loading-msg">Chưa cấu hình kết nối — bấm ⚙️ để nhập URL backend.</td></tr>';
     return;
   }
   const t = todayStr(), from = addDaysStr(t,-INIT_BEFORE), to = addDaysStr(t,INIT_AFTER);
   const dates = listDates(from, to);
-  dates.forEach(d=>{ const tr = makeSkelRow(d); state.rows.set(d,tr); body.appendChild(tr); });
+
+  // 1) hiện ngay những gì đã lưu trên máy (nếu có)
+  let hadCache = false;
+  if(!skipCache){
+    loadCtkmFromCache();
+    const c = lsGet(LS_DAYS_CACHE);
+    if(c && c.url === apiUrl() && c.days) dates.forEach(d=>{ if(c.days[d]){ state.days.set(d, c.days[d]); hadCache = true; } });
+  }
+  dates.forEach(d=>{
+    const day = state.days.get(d);
+    const tr = day ? renderDayRow(day) : makeSkelRow(d);
+    state.rows.set(d, tr); body.appendChild(tr);
+  });
   state.first = from; state.last = to;
-  state.loading.up = state.loading.down = true;           // chưa cho tải thêm cho tới khi khung đầu xong
+  measureRowH(); scrollToDate(t, false);
+  state.loading.up = state.loading.down = true;      // chưa tải thêm cho tới khi khung đầu xong
+
+  // 2) CTKM tải nền, xong thì chỉ cập nhật ô CTKM
+  loadCtkmIndex().then(ok=>{ if(ok && gen === state.gen) refreshCtkmCells(); });
+
+  // 3) dữ liệu mới tải nền, thay vào bảng khi có
   try{
-    const [arr] = await Promise.all([ fetchRange(from,to), loadCtkmIndex() ]);
+    const arr = await fetchRange(from, to);
     if(gen !== state.gen) return;
-    arr.forEach(d=> state.days.set(d.date, d));
-    applyDays(dates);
+    mergeFresh(arr, dates);
     scrollToDate(t, false);
   }catch(err){
     if(gen !== state.gen) return;
     console.error(err);
-    body.innerHTML = '<tr><td colspan="5" class="loading-msg">Không tải được dữ liệu — kiểm tra lại URL ở ⚙️.<br></td></tr>';
-    const b = el("button","retry","Thử lại"); b.onclick = ()=> loadInitial();
-    body.querySelector(".loading-msg").appendChild(b);
-    state.rows.clear(); state.first = state.last = null;
+    if(!hadCache){
+      body.innerHTML = '<tr><td colspan="5" class="loading-msg">Không tải được dữ liệu — kiểm tra lại URL ở ⚙️.<br></td></tr>';
+      const b = el("button","retry","Thử lại"); b.onclick = ()=> loadInitial();
+      body.querySelector(".loading-msg").appendChild(b);
+      state.rows.clear(); state.first = state.last = null;
+    }
   }finally{
     if(gen === state.gen) state.loading.up = state.loading.down = false;
   }
-  if(gen === state.gen) checkEdges();
+  if(gen === state.gen && state.first) checkEdges();
 }
 
-function resetAll(){ loadInitial(); }
+function resetAll(){ loadInitial(true); }
 
 function goToday(){
   const t = todayStr();
