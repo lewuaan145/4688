@@ -12,10 +12,11 @@
     --safe-top:env(safe-area-inset-top,0px); --safe-bottom:env(safe-area-inset-bottom,0px);
   }
   *{box-sizing:border-box;}
-  body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;background:var(--bg);color:var(--ink);}
+  body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;background:var(--bg);color:var(--ink);
+    display:flex;flex-direction:column;height:100vh;height:100dvh;overflow:hidden;}
   header.app-header{
     background:var(--ink);color:#fff;padding:calc(12px + var(--safe-top)) 14px 10px;
-    position:sticky;top:0;z-index:20;
+    flex:none;position:relative;z-index:20;
   }
   .brand{display:flex;align-items:center;gap:8px;}
   .brand .dot{width:9px;height:9px;border-radius:50%;background:var(--coral);flex:none;}
@@ -26,8 +27,8 @@
     justify-content:center;flex:none;cursor:pointer;margin-left:6px;
   }
 
-  .table-wrap{overflow-x:auto;padding:10px;-webkit-overflow-scrolling:touch;}
-  table{border-collapse:collapse;width:100%;min-width:760px;background:var(--panel);border-radius:12px;overflow:hidden;}
+  .table-wrap{flex:1;min-height:0;overflow:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;overflow-anchor:none;outline:none;position:relative;}
+  table{border-collapse:separate;border-spacing:0;width:100%;min-width:760px;background:var(--panel);}
   thead th{
     background:var(--ink);color:#fff;font-size:11.5px;text-transform:uppercase;letter-spacing:.3px;
     padding:9px 10px;text-align:left;position:sticky;top:0;z-index:5;white-space:nowrap;
@@ -35,7 +36,7 @@
   tbody td{border-bottom:1px solid var(--line);border-right:1px solid var(--line);padding:8px 10px;vertical-align:top;font-size:13px;}
   tbody td:last-child{border-right:none;}
   tr.today td{background:var(--today);}
-  td.col-date{white-space:nowrap;font-weight:800;}
+  td.col-date{white-space:nowrap;font-weight:800;position:sticky;left:0;z-index:3;background:var(--panel);}
   td.col-date .w{display:block;font-weight:700;color:var(--muted);font-size:11.5px;}
   td.col-ctkm{min-width:150px;}
   td.col-def{min-width:190px;}
@@ -80,6 +81,18 @@
   .sheet .row button{flex:1;border:none;border-radius:10px;padding:11px;font-size:13.5px;font-weight:700;cursor:pointer;}
   .btn-save{background:var(--ink);color:#fff;}
   .btn-close{background:var(--bg);color:var(--ink);}
+
+  /* ===== cuộn mượt kiểu Excel ===== */
+  thead th:first-child{left:0;z-index:8;}
+  tbody td.col-date{border-right:2px solid var(--line);}
+  .nav{display:flex;gap:6px;margin-top:8px;}
+  .nav-btn{background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.18);color:#fff;border-radius:9px;
+    padding:6px 12px;font-size:12.5px;font-weight:700;cursor:pointer;}
+  .nav-btn:active{background:rgba(255,255,255,.2);}
+  tr.skel td{color:var(--muted);font-size:12.5px;}
+  tr.skel td.skel-msg{text-align:center;vertical-align:middle;}
+  tr.skel .retry{border:1px solid var(--line);background:var(--panel);border-radius:8px;padding:4px 10px;font-size:12px;font-weight:700;cursor:pointer;margin-left:8px;}
+  .loading-msg .retry{border:1px solid var(--line);background:var(--panel);border-radius:8px;padding:5px 12px;font-size:12.5px;font-weight:700;cursor:pointer;margin-top:8px;}
 </style>
 </head>
 <body>
@@ -90,10 +103,14 @@
     <button class="icon-btn" id="configBtn" title="Cấu hình CV định kỳ">🗓️</button>
     <button class="icon-btn" id="settingsBtn" title="Cài đặt kết nối">⚙️</button>
   </div>
+  <div class="nav">
+    <button class="nav-btn" id="btnBefore">◀ 1 ngày</button>
+    <button class="nav-btn" id="btnToday">Hôm nay</button>
+    <button class="nav-btn" id="btnAfter">1 ngày ▶</button>
+  </div>
 </header>
 
-<div class="more-btn-wrap"><button class="more-btn" id="btnBefore">◀ Lùi 1 ngày</button></div>
-<div class="table-wrap">
+<div class="table-wrap" id="tableWrap" tabindex="0">
   <table>
     <thead>
       <tr>
@@ -105,8 +122,6 @@
     </tbody>
   </table>
 </div>
-<div class="more-btn-wrap"><button class="more-btn" id="btnAfter">Tiến 1 ngày ▶</button></div>
-<div class="more-btn-wrap"><button class="more-btn" id="btnToday" style="margin-top:0;">Hôm nay</button></div>
 
 <!-- Cài đặt kết nối -->
 <div class="overlay hidden" id="settingsOverlay">
@@ -188,13 +203,21 @@ function todayStr(){ return fmtISO(new Date()); }
 
 /* ============ state ============ */
 const state = {
-  centerDate: todayStr(),
-  order: [],           // đúng 5 dateStr đang hiển thị, cố định
-  days: new Map(),     // dateStr -> day payload (chỉ của 5 ngày đang hiển thị)
-  ctkmByDate: new Map(),
-  loading: false
+  days: new Map(),      // dateStr -> day payload (cache)
+  rows: new Map(),      // dateStr -> <tr> đang có trong bảng
+  first: null, last: null,   // khoảng ngày đang có trong bảng (liên tục)
+  loading: { up:false, down:false },
+  error:   { up:false, down:false },
+  gen: 0,               // tăng khi tải lại từ đầu để bỏ qua phản hồi cũ
+  rowH: 0,              // chiều cao trung bình 1 dòng thật, dùng cho dòng "đang tải"
+  ctkmByDate: new Map()
 };
-const WINDOW_BEFORE = 2, WINDOW_AFTER = 2;
+const CHUNK = 14;                 // mỗi lần tải thêm 14 ngày
+const INIT_BEFORE = 3, INIT_AFTER = 10;
+const LIMIT_DAYS = 400;           // không cuộn quá ±400 ngày quanh hôm nay
+const WEEKDAYS = ["Chủ nhật","Thứ 2","Thứ 3","Thứ 4","Thứ 5","Thứ 6","Thứ 7"];
+function weekdayOf(ds){ return WEEKDAYS[new Date(ds+"T00:00:00").getDay()]; }
+function listDates(from,to){ const out=[]; for(let d=from; d<=to; d=addDaysStr(d,1)) out.push(d); return out; }
 
 /* ============ CTKM — chỉ đếm số lượng ============ */
 async function loadCtkmIndex(){
@@ -287,7 +310,7 @@ function renderCtkmCell(day){
 }
 
 function renderDayRow(day){
-  const tr = el("tr"); tr.id = "day-"+day.date;
+  const tr = el("tr"); tr.id = "day-"+day.date; tr.dataset.date = day.date;
   if(day.isToday) tr.className = "today";
 
   const tdDate = el("td","col-date", `${fmtVN(day.date)}<span class="w">${day.weekday}</span>`);
@@ -299,12 +322,6 @@ function renderDayRow(day){
   return tr;
 }
 
-function rerenderAll(){
-  const body = $("#tableBody");
-  body.innerHTML = "";
-  state.order.forEach(d=> body.appendChild(renderDayRow(state.days.get(d))) );
-}
-
 /* ============ tải dữ liệu ============ */
 async function fetchRange(from, to){
   const res = await apiGet({ action:"range", from, to });
@@ -312,54 +329,182 @@ async function fetchRange(from, to){
   return res.days;
 }
 
-/* Luôn hiển thị đúng 5 ngày quanh centerDate — lăn 1 nấc = trượt 1 ngày. */
-async function loadWindow(){
-  if(!apiUrl()){
-    $("#tableBody").innerHTML = '<tr><td colspan="5" class="loading-msg">Chưa cấu hình kết nối — bấm ⚙️ để nhập URL backend.</td></tr>';
-    return;
+/* ============ cuộn mượt kiểu Excel ============
+   - Bảng là một danh sách ngày dài, cuộn bằng thanh cuộn thật của trình duyệt (lăn chuột, trackpad, vuốt đều mượt).
+   - Gần chạm mép thì tải thêm 14 ngày; dòng "đang tải" hiện ngay nên không bao giờ bị khựng.
+   - Ngày đã tải nằm sẵn trong bảng, không tải lại, không vẽ lại cả bảng. */
+const wrap = $("#tableWrap"), body = $("#tableBody");
+
+function headH(){ const th = $("thead"); return th ? th.getBoundingClientRect().height : 0; }
+function viewTop(){ return wrap.getBoundingClientRect().top + headH(); }
+
+/* Giữ nguyên vị trí đang đọc khi có dòng thêm/đổi phía trên. */
+function withAnchor(fn){
+  const vt = viewTop();
+  let date = null, off = 0;
+  for(const tr of body.children){
+    const r = tr.getBoundingClientRect();
+    if(r.bottom > vt + 1){ date = tr.dataset.date || null; off = r.top - vt; break; }
   }
-  if(state.loading) return;
-  state.loading = true;
-  [$("#btnBefore"),$("#btnAfter"),$("#btnToday")].forEach(b=> b.disabled = true);
-  const from = addDaysStr(state.centerDate, -WINDOW_BEFORE), to = addDaysStr(state.centerDate, WINDOW_AFTER);
+  fn();
+  if(!date) return;
+  const a = state.rows.get(date);
+  if(!a || !a.isConnected) return;
+  const diff = (a.getBoundingClientRect().top - viewTop()) - off;
+  if(Math.abs(diff) > 1) wrap.scrollTop += diff;
+}
+
+function measureRowH(){
+  const real = [...body.children].filter(tr=>!tr.classList.contains("skel")).slice(0,40);
+  if(!real.length) return;
+  const h = real.reduce((t,tr)=>t+tr.getBoundingClientRect().height,0)/real.length;
+  if(h > 20) state.rowH = Math.round(h);
+}
+
+function makeSkelRow(ds){
+  const tr = el("tr","skel"); tr.id = "day-"+ds; tr.dataset.date = ds;
+  if(ds === todayStr()) tr.classList.add("today");
+  tr.appendChild(el("td","col-date", `${fmtVN(ds)}<span class="w">${weekdayOf(ds)}</span>`));
+  const msg = el("td","skel-msg","Đang tải..."); msg.colSpan = 4;
+  tr.appendChild(msg);
+  if(state.rowH) tr.style.height = state.rowH + "px";
+  return tr;
+}
+
+function setSkelText(ds, text, retry){
+  const tr = state.rows.get(ds); if(!tr) return;
+  const msg = tr.querySelector(".skel-msg"); if(!msg) return;
+  msg.textContent = text;
+  if(retry){ const b = el("button","retry","Thử lại"); b.onclick = retry; msg.appendChild(b); }
+}
+
+function applyDays(dates, retry){
+  let missing = false;
+  withAnchor(()=>{
+    dates.forEach(ds=>{
+      const old = state.rows.get(ds); if(!old) return;
+      const day = state.days.get(ds);
+      if(!day){ missing = true; setSkelText(ds, "Không có dữ liệu", retry); return; }
+      const tr = renderDayRow(day);
+      old.replaceWith(tr); state.rows.set(ds, tr);
+    });
+  });
+  measureRowH();
+  return !missing;
+}
+
+async function loadChunk(from, to, dir, dates){
+  const gen = state.gen;
+  state.loading[dir] = true; state.error[dir] = false;
+  const retry = ()=>{ dates.forEach(d=>setSkelText(d,"Đang tải...")); loadChunk(from,to,dir,dates); };
   try{
-    const days = await fetchRange(from, to);
-    state.days.clear();
-    state.order = days.map(d=>d.date);
-    days.forEach(d=> state.days.set(d.date, d));
-    rerenderAll();
+    const arr = await fetchRange(from, to);
+    if(gen !== state.gen) return;
+    arr.forEach(d=> state.days.set(d.date, d));
+    if(!applyDays(dates, retry)) state.error[dir] = true;
   }catch(err){
+    if(gen !== state.gen) return;
     console.error(err);
-    $("#tableBody").innerHTML = '<tr><td colspan="5" class="loading-msg">Không tải được dữ liệu — kiểm tra lại URL ở ⚙️.</td></tr>';
+    state.error[dir] = true;
+    dates.forEach(d=> setSkelText(d, "Không tải được", retry));
+  }finally{
+    if(gen === state.gen) state.loading[dir] = false;
   }
-  state.loading = false;
-  [$("#btnBefore"),$("#btnAfter"),$("#btnToday")].forEach(b=> b.disabled = false);
+  if(gen === state.gen) checkEdges();
+}
+
+function extend(dir){
+  if(state.loading[dir] || state.error[dir] || !state.first) return;
+  const t = todayStr(), limFrom = addDaysStr(t,-LIMIT_DAYS), limTo = addDaysStr(t,LIMIT_DAYS);
+  let from, to;
+  if(dir === "down"){
+    from = addDaysStr(state.last, 1); to = addDaysStr(state.last, CHUNK);
+    if(from > limTo) return; if(to > limTo) to = limTo;
+  }else{
+    to = addDaysStr(state.first, -1); from = addDaysStr(state.first, -CHUNK);
+    if(to < limFrom) return; if(from < limFrom) from = limFrom;
+  }
+  const dates = listDates(from, to);
+  const frag = document.createDocumentFragment();
+  dates.forEach(d=>{ const tr = makeSkelRow(d); state.rows.set(d,tr); frag.appendChild(tr); });
+  if(dir === "down"){ body.appendChild(frag); state.last = to; }
+  else{ withAnchor(()=> body.insertBefore(frag, body.firstChild)); state.first = from; }
+  loadChunk(from, to, dir, dates);
+}
+
+function checkEdges(){
+  const t = Math.max(900, wrap.clientHeight * 1.5);       // tải trước khi còn cách mép ~1,5 màn hình
+  if(wrap.scrollTop < t) extend("up");
+  if(wrap.scrollHeight - wrap.scrollTop - wrap.clientHeight < t) extend("down");
+}
+let ticking = false;
+wrap.addEventListener("scroll", ()=>{
+  if(ticking) return; ticking = true;
+  requestAnimationFrame(()=>{ ticking = false; checkEdges(); });
+}, { passive:true });
+
+function scrollToDate(ds, smooth){
+  const tr = state.rows.get(ds); if(!tr) return;
+  const top = tr.getBoundingClientRect().top - wrap.getBoundingClientRect().top + wrap.scrollTop - headH();
+  const y = Math.max(0, top);
+  if(typeof wrap.scrollTo === "function") wrap.scrollTo({ top: y, behavior: smooth ? "smooth" : "auto" });
+  else wrap.scrollTop = y;
+}
+
+function scrollByRow(dir){
+  const vt = viewTop(), rows = [...body.children];
+  const i = rows.findIndex(tr=> tr.getBoundingClientRect().bottom > vt + 2);
+  if(i < 0) return;
+  let target = i + (dir > 0 ? 1 : -1);
+  if(dir < 0 && rows[i].getBoundingClientRect().top < vt - 2) target = i;   // dòng đang bị cắt dở: về đầu dòng đó
+  target = Math.max(0, Math.min(rows.length-1, target));
+  scrollToDate(rows[target].dataset.date, true);
 }
 
 async function loadInitial(){
-  state.centerDate = todayStr();
-  await loadCtkmIndex();
-  await loadWindow();
+  const gen = ++state.gen;
+  state.rows.clear(); state.days.clear(); body.innerHTML = "";
+  state.first = state.last = null;
+  state.loading.up = state.loading.down = false; state.error.up = state.error.down = false;
+  if(!apiUrl()){
+    body.innerHTML = '<tr><td colspan="5" class="loading-msg">Chưa cấu hình kết nối — bấm ⚙️ để nhập URL backend.</td></tr>';
+    return;
+  }
+  const t = todayStr(), from = addDaysStr(t,-INIT_BEFORE), to = addDaysStr(t,INIT_AFTER);
+  const dates = listDates(from, to);
+  dates.forEach(d=>{ const tr = makeSkelRow(d); state.rows.set(d,tr); body.appendChild(tr); });
+  state.first = from; state.last = to;
+  state.loading.up = state.loading.down = true;           // chưa cho tải thêm cho tới khi khung đầu xong
+  try{
+    const [arr] = await Promise.all([ fetchRange(from,to), loadCtkmIndex() ]);
+    if(gen !== state.gen) return;
+    arr.forEach(d=> state.days.set(d.date, d));
+    applyDays(dates);
+    scrollToDate(t, false);
+  }catch(err){
+    if(gen !== state.gen) return;
+    console.error(err);
+    body.innerHTML = '<tr><td colspan="5" class="loading-msg">Không tải được dữ liệu — kiểm tra lại URL ở ⚙️.<br></td></tr>';
+    const b = el("button","retry","Thử lại"); b.onclick = ()=> loadInitial();
+    body.querySelector(".loading-msg").appendChild(b);
+    state.rows.clear(); state.first = state.last = null;
+  }finally{
+    if(gen === state.gen) state.loading.up = state.loading.down = false;
+  }
+  if(gen === state.gen) checkEdges();
 }
 
-function shiftWindow(deltaDays){
-  state.centerDate = addDaysStr(state.centerDate, deltaDays);
-  loadWindow();
+function resetAll(){ loadInitial(); }
+
+function goToday(){
+  const t = todayStr();
+  if(state.rows.has(t) && !state.rows.get(t).classList.contains("skel")) scrollToDate(t, true);
+  else loadInitial();                                       // hôm nay nằm ngoài khoảng đang có: dựng lại quanh hôm nay
 }
 
-$("#btnBefore").onclick = ()=> shiftWindow(-1);
-$("#btnAfter").onclick = ()=> shiftWindow(1);
-$("#btnToday").onclick = ()=>{ state.centerDate = todayStr(); loadWindow(); };
-
-/* Lăn chuột trên bảng = trượt khung 5 ngày, mỗi nấc chuột 1 ngày. */
-let wheelLock = false;
-$(".table-wrap").addEventListener("wheel", (e)=>{
-  e.preventDefault();
-  if(wheelLock) return;
-  wheelLock = true;
-  shiftWindow(e.deltaY > 0 ? 1 : -1);
-  setTimeout(()=>{ wheelLock = false; }, 250);
-}, { passive:false });
+$("#btnBefore").onclick = ()=> scrollByRow(-1);
+$("#btnAfter").onclick  = ()=> scrollByRow(1);
+$("#btnToday").onclick  = goToday;
 
 /* ============ Cài đặt kết nối ============ */
 $("#settingsBtn").onclick = ()=>{
@@ -376,8 +521,7 @@ $("#settingsSaveBtn").onclick = ()=>{
   if(c) localStorage.setItem(LS_CTKM, c);
   if(s) localStorage.setItem(LS_CTKM_SITE, s);
   $("#settingsOverlay").classList.add("hidden");
-  state.order = []; state.days.clear();
-  loadInitial();
+  resetAll();
 };
 
 /* ============ Cấu hình CV định kỳ ============ */
@@ -411,8 +555,7 @@ $("#configSaveBtn").onclick = async ()=>{
   try{
     await apiPost({ action:"saveConfig", groups });
     $("#configOverlay").classList.add("hidden");
-    state.order = []; state.days.clear();
-    loadInitial();
+    resetAll();
   }catch(e){ console.error(e); }
 };
 
