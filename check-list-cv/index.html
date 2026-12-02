@@ -93,6 +93,21 @@
   tr.skel td.skel-msg{text-align:center;vertical-align:middle;}
   tr.skel .retry{border:1px solid var(--line);background:var(--panel);border-radius:8px;padding:4px 10px;font-size:12px;font-weight:700;cursor:pointer;margin-left:8px;}
   .loading-msg .retry{border:1px solid var(--line);background:var(--panel);border-radius:8px;padding:5px 12px;font-size:12.5px;font-weight:700;cursor:pointer;margin-top:8px;}
+
+  /* ===== Deadline: đỏ cam vì quan trọng ===== */
+  thead th.th-deadline{background:#e8590c;}
+  tbody td.col-deadline{background:#fff1e8;}
+  tr.today td.col-deadline{background:#ffe0cc;}
+  .col-deadline .item-row .txt{color:#c2410c;font-weight:700;}
+  .col-deadline .item-row.done .txt{color:var(--muted);font-weight:400;}
+  .col-deadline .item-row input[type=checkbox]{accent-color:#e8590c;}
+  .col-deadline .add-row input{border-color:#f5c3a6;background:#fffaf6;}
+  .col-deadline .add-row button{background:#e8590c;}
+  .col-deadline .item-row .del{color:#c2410c;}
+  /* ===== CTKM: ghi chú tự đếm + CT riêng ===== */
+  .col-ctkm{min-width:190px;}
+  .col-ctkm .ctkm-note{margin-bottom:5px;}
+  .add-err{font-size:11.5px;color:#c2410c;margin-top:3px;}
 </style>
 </head>
 <body>
@@ -114,7 +129,7 @@
   <table>
     <thead>
       <tr>
-        <th>Ngày</th><th>CV định kỳ</th><th>CTKM</th><th>Deadline</th><th>Phát sinh</th>
+        <th>Ngày</th><th>CV định kỳ</th><th>CTKM</th><th class="th-deadline">Deadline</th><th>Phát sinh</th>
       </tr>
     </thead>
     <tbody id="tableBody">
@@ -265,7 +280,7 @@ async function loadCtkmIndex(){
 function refreshCtkmCells(){
   state.days.forEach((day,ds)=>{
     const tr = state.rows.get(ds); if(!tr || tr.classList.contains("skel")) return;
-    const old = tr.querySelector("td.col-ctkm"); if(old) old.replaceWith(renderCtkmCell(day));
+    const td = tr.querySelector("td.col-ctkm"); if(td) setCtkmSummary(td, day);
   });
 }
 
@@ -309,35 +324,41 @@ function renderItemRow(day, type, item){
 }
 
 function renderItemsCell(day, type){
-  const td = el("td","col-def");
+  const td = el("td","col-def col-"+type);
   const list = el("div");
+  day.items = day.items || {};
   (day.items[type]||[]).forEach(item=> list.appendChild(renderItemRow(day, type, item)) );
   td.appendChild(list);
 
   const addRow = el("div","add-row");
   const input = el("input"); input.type="text"; input.placeholder="Thêm...";
   const btn = el("button",null,"+");
+  const err = el("div","add-err");
   const doAdd = async ()=>{
     const text = input.value.trim();
     if(!text) return;
-    input.value="";
+    input.value=""; err.textContent="";
     try{
       const res = await apiPost({ action:"addItem", date:day.date, type, text });
-      if(res.ok){ day.items[type].push(res.item); persistDays(); list.appendChild(renderItemRow(day,type,res.item)); }
-    }catch(e){ console.error(e); }
+      if(!res || !res.ok) throw new Error((res && res.error) || "backend không nhận");
+      if(!day.items[type]) day.items[type] = [];
+      day.items[type].push(res.item); persistDays();
+      list.appendChild(renderItemRow(day,type,res.item));
+    }catch(e){ console.error(e); input.value = text; err.textContent = "Không lưu được: " + e.message; }
   };
   btn.onclick = doAdd;
   input.onkeydown = (e)=>{ if(e.key==="Enter") doAdd(); };
   addRow.appendChild(input); addRow.appendChild(btn);
-  td.appendChild(addRow);
+  td.appendChild(addRow); td.appendChild(err);
   return td;
 }
 
-function renderCtkmCell(day){
-  const td = el("td","col-ctkm");
+/* Ô CTKM = ghi chú tự đếm từ trang Tra cứu CTKM (nếu ngày đó có) + danh sách CT riêng tự thêm. */
+function setCtkmSummary(td, day){
+  const old = td.querySelector(".ctkm-note"); if(old) old.remove();
   const c = state.ctkmByDate.get(day.date);
   const start = c ? c.start : 0, end = c ? c.end : 0;
-  if(!start && !end) return td;                   // ngày không có CT mới/kết thúc: không hiển thị gì
+  if(!start && !end) return;                      // ngày không có CT mới/kết thúc: không hiện ghi chú
   const parts = [];
   if(start) parts.push(`<b>${start}</b> CT mới`);
   if(end) parts.push(`<b>${end}</b> CT kết thúc`);
@@ -345,7 +366,12 @@ function renderCtkmCell(day){
   a.href = ctkmSiteUrl(); a.target = "_self";
   a.onclick = (e)=>{ e.preventDefault(); location.href = a.href; };   // chuyển ngay trong tab hiện tại
   a.innerHTML = `<span>${parts.join(" · ")}</span><span class="chev">Xem tại Tra cứu CTKM ›</span>`;
-  td.appendChild(a);
+  td.insertBefore(a, td.firstChild);
+}
+function renderCtkmCell(day){
+  const td = renderItemsCell(day, "ctkm");
+  td.className = "col-ctkm";
+  setCtkmSummary(td, day);
   return td;
 }
 
