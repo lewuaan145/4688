@@ -92,7 +92,7 @@
   </div>
 </header>
 
-<div class="more-btn-wrap"><button class="more-btn" id="btnBefore">⬆️ Xem ngày trước đó</button></div>
+<div class="more-btn-wrap"><button class="more-btn" id="btnBefore">◀ Lùi 1 ngày</button></div>
 <div class="table-wrap">
   <table>
     <thead>
@@ -105,7 +105,8 @@
     </tbody>
   </table>
 </div>
-<div class="more-btn-wrap"><button class="more-btn" id="btnAfter">⬇️ Xem thêm ngày sau</button></div>
+<div class="more-btn-wrap"><button class="more-btn" id="btnAfter">Tiến 1 ngày ▶</button></div>
+<div class="more-btn-wrap"><button class="more-btn" id="btnToday" style="margin-top:0;">Hôm nay</button></div>
 
 <!-- Cài đặt kết nối -->
 <div class="overlay hidden" id="settingsOverlay">
@@ -187,13 +188,13 @@ function todayStr(){ return fmtISO(new Date()); }
 
 /* ============ state ============ */
 const state = {
-  order: [],
-  days: new Map(),
-  ctkmByDate: new Map(), // dateStr -> {start:n, end:n}
-  loadingMore: false
+  centerDate: todayStr(),
+  order: [],           // đúng 5 dateStr đang hiển thị, cố định
+  days: new Map(),     // dateStr -> day payload (chỉ của 5 ngày đang hiển thị)
+  ctkmByDate: new Map(),
+  loading: false
 };
-
-const WINDOW_BEFORE = 2, WINDOW_AFTER = 2, LOAD_CHUNK = 5;
+const WINDOW_BEFORE = 2, WINDOW_AFTER = 2;
 
 /* ============ CTKM — chỉ đếm số lượng ============ */
 async function loadCtkmIndex(){
@@ -311,64 +312,54 @@ async function fetchRange(from, to){
   return res.days;
 }
 
-async function loadInitial(){
+/* Luôn hiển thị đúng 5 ngày quanh centerDate — lăn 1 nấc = trượt 1 ngày. */
+async function loadWindow(){
   if(!apiUrl()){
     $("#tableBody").innerHTML = '<tr><td colspan="5" class="loading-msg">Chưa cấu hình kết nối — bấm ⚙️ để nhập URL backend.</td></tr>';
     return;
   }
-  const t = todayStr();
-  const from = addDaysStr(t, -WINDOW_BEFORE), to = addDaysStr(t, WINDOW_AFTER);
-  $("#tableBody").innerHTML = '<tr><td colspan="5" class="loading-msg">Đang tải...</td></tr>';
+  if(state.loading) return;
+  state.loading = true;
+  [$("#btnBefore"),$("#btnAfter"),$("#btnToday")].forEach(b=> b.disabled = true);
+  const from = addDaysStr(state.centerDate, -WINDOW_BEFORE), to = addDaysStr(state.centerDate, WINDOW_AFTER);
   try{
-    await loadCtkmIndex();
     const days = await fetchRange(from, to);
-    days.forEach(d=>{ state.days.set(d.date, d); state.order.push(d.date); });
+    state.days.clear();
+    state.order = days.map(d=>d.date);
+    days.forEach(d=> state.days.set(d.date, d));
     rerenderAll();
-    const todayEl = $("#day-"+t);
-    if(todayEl) todayEl.scrollIntoView({ block:"center" });
   }catch(err){
     console.error(err);
     $("#tableBody").innerHTML = '<tr><td colspan="5" class="loading-msg">Không tải được dữ liệu — kiểm tra lại URL ở ⚙️.</td></tr>';
   }
+  state.loading = false;
+  [$("#btnBefore"),$("#btnAfter"),$("#btnToday")].forEach(b=> b.disabled = false);
 }
 
-async function loadMoreBefore(){
-  if(state.loadingMore || !state.order.length) return;
-  state.loadingMore = true;
-  const btn = $("#btnBefore"); btn.disabled = true; btn.textContent = "Đang tải...";
-  const earliest = state.order[0];
-  const to = addDaysStr(earliest, -1);
-  const from = addDaysStr(to, -(LOAD_CHUNK-1));
-  try{
-    const prevHeight = document.body.scrollHeight;
-    const days = await fetchRange(from, to);
-    days.forEach(d=>{ if(!state.days.has(d.date)) state.days.set(d.date,d); });
-    state.order = days.map(d=>d.date).filter(d=>!state.order.includes(d)).concat(state.order);
-    rerenderAll();
-    window.scrollTo(0, document.body.scrollHeight - prevHeight + window.scrollY);
-  }catch(e){ console.error(e); }
-  state.loadingMore = false;
-  btn.disabled = false; btn.textContent = "⬆️ Xem ngày trước đó";
+async function loadInitial(){
+  state.centerDate = todayStr();
+  await loadCtkmIndex();
+  await loadWindow();
 }
 
-async function loadMoreAfter(){
-  if(state.loadingMore || !state.order.length) return;
-  state.loadingMore = true;
-  const btn = $("#btnAfter"); btn.disabled = true; btn.textContent = "Đang tải...";
-  const latest = state.order[state.order.length-1];
-  const from = addDaysStr(latest, 1);
-  const to = addDaysStr(from, LOAD_CHUNK-1);
-  try{
-    const days = await fetchRange(from, to);
-    days.forEach(d=>{ if(!state.days.has(d.date)){ state.days.set(d.date,d); state.order.push(d.date); } });
-    rerenderAll();
-  }catch(e){ console.error(e); }
-  state.loadingMore = false;
-  btn.disabled = false; btn.textContent = "⬇️ Xem thêm ngày sau";
+function shiftWindow(deltaDays){
+  state.centerDate = addDaysStr(state.centerDate, deltaDays);
+  loadWindow();
 }
 
-$("#btnBefore").onclick = loadMoreBefore;
-$("#btnAfter").onclick = loadMoreAfter;
+$("#btnBefore").onclick = ()=> shiftWindow(-1);
+$("#btnAfter").onclick = ()=> shiftWindow(1);
+$("#btnToday").onclick = ()=>{ state.centerDate = todayStr(); loadWindow(); };
+
+/* Lăn chuột trên bảng = trượt khung 5 ngày, mỗi nấc chuột 1 ngày. */
+let wheelLock = false;
+$(".table-wrap").addEventListener("wheel", (e)=>{
+  e.preventDefault();
+  if(wheelLock) return;
+  wheelLock = true;
+  shiftWindow(e.deltaY > 0 ? 1 : -1);
+  setTimeout(()=>{ wheelLock = false; }, 250);
+}, { passive:false });
 
 /* ============ Cài đặt kết nối ============ */
 $("#settingsBtn").onclick = ()=>{
