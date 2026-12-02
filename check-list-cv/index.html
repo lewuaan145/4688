@@ -8,7 +8,7 @@
 <style>
   :root{
     --ink:#152238; --panel:#ffffff; --bg:#eef1f6; --line:#dde3ee; --muted:#67748f;
-    --coral:#ff6f8e; --mint:#1fb6a6; --today:#fff6cf; --today-line:#f0d978;
+    --coral:#ff6f8e; --mint:#1fb6a6; --today:#fff6cf;
     --safe-top:env(safe-area-inset-top,0px); --safe-bottom:env(safe-area-inset-bottom,0px);
   }
   *{box-sizing:border-box;}
@@ -26,34 +26,42 @@
     justify-content:center;flex:none;cursor:pointer;margin-left:6px;
   }
 
-  .day-list{max-width:620px;margin:0 auto;padding:12px 10px calc(30px + var(--safe-bottom));}
-  .day-card{background:var(--panel);border:1px solid var(--line);border-radius:14px;margin-bottom:14px;overflow:hidden;}
-  .day-card.today{border-color:var(--today-line);box-shadow:0 0 0 2px var(--today-line) inset;}
-  .day-head{background:#f5f7fb;padding:10px 14px;display:flex;align-items:baseline;gap:8px;border-bottom:1px solid var(--line);}
-  .day-card.today .day-head{background:var(--today);}
-  .day-head .d{font-weight:800;font-size:14.5px;}
-  .day-head .w{font-size:12px;color:var(--muted);font-weight:700;}
-  .day-head .today-tag{margin-left:auto;font-size:10.5px;background:var(--coral);color:#fff;border-radius:7px;padding:2px 7px;font-weight:700;}
+  .table-wrap{overflow-x:auto;padding:10px;-webkit-overflow-scrolling:touch;}
+  table{border-collapse:collapse;width:100%;min-width:760px;background:var(--panel);border-radius:12px;overflow:hidden;}
+  thead th{
+    background:var(--ink);color:#fff;font-size:11.5px;text-transform:uppercase;letter-spacing:.3px;
+    padding:9px 10px;text-align:left;position:sticky;top:0;z-index:5;white-space:nowrap;
+  }
+  tbody td{border-bottom:1px solid var(--line);border-right:1px solid var(--line);padding:8px 10px;vertical-align:top;font-size:13px;}
+  tbody td:last-child{border-right:none;}
+  tr.today td{background:var(--today);}
+  td.col-date{white-space:nowrap;font-weight:800;}
+  td.col-date .w{display:block;font-weight:700;color:var(--muted);font-size:11.5px;}
+  td.col-ctkm{min-width:150px;}
+  td.col-def{min-width:190px;}
 
-  .sec{padding:10px 14px;border-bottom:1px solid var(--line);}
-  .sec:last-child{border-bottom:none;}
-  .sec h4{margin:0 0 7px;font-size:11.5px;color:var(--muted);text-transform:uppercase;letter-spacing:.3px;font-weight:800;}
-  .chk-row{display:flex;align-items:center;gap:8px;padding:4px 0;font-size:13.5px;}
-  .chk-row input[type=checkbox]{width:17px;height:17px;flex:none;}
+  .chk-row{display:flex;align-items:center;gap:6px;padding:2px 0;white-space:normal;}
+  .chk-row input[type=checkbox]{width:15px;height:15px;flex:none;}
   .chk-row.done span{text-decoration:line-through;color:var(--muted);}
-  .item-row{display:flex;align-items:center;gap:8px;padding:4px 0;font-size:13.5px;}
+  .item-row{display:flex;align-items:center;gap:6px;padding:2px 0;}
   .item-row .txt{flex:1;word-break:break-word;}
   .item-row.done .txt{text-decoration:line-through;color:var(--muted);}
-  .item-row .del{color:var(--coral);font-size:15px;cursor:pointer;flex:none;padding:0 2px;}
-  .auto-row{display:flex;align-items:center;gap:7px;padding:4px 0;font-size:13px;color:#0f7a6e;background:#eafaf6;border-radius:7px;padding:5px 8px;margin-bottom:3px;}
-  .add-row{display:flex;gap:6px;margin-top:6px;}
-  .add-row input{flex:1;border:1px solid var(--line);border-radius:8px;padding:7px 9px;font-size:13px;}
-  .add-row button{border:none;background:var(--ink);color:#fff;border-radius:8px;padding:7px 12px;font-size:13px;font-weight:700;cursor:pointer;}
-  .empty-hint{font-size:12px;color:var(--muted);padding:3px 0;}
+  .item-row .del{color:var(--coral);font-size:14px;cursor:pointer;flex:none;padding:0 2px;}
+  .add-row{display:flex;gap:4px;margin-top:4px;}
+  .add-row input{flex:1;border:1px solid var(--line);border-radius:7px;padding:4px 6px;font-size:12px;min-width:0;}
+  .add-row button{border:none;background:var(--ink);color:#fff;border-radius:7px;padding:4px 8px;font-size:12px;font-weight:700;cursor:pointer;flex:none;}
+  .empty-hint{font-size:11.5px;color:var(--muted);}
+
+  .ctkm-note{
+    display:flex;flex-direction:column;gap:3px;text-decoration:none;color:inherit;
+    background:#eafaf6;border-radius:8px;padding:7px 8px;
+  }
+  .ctkm-note b{color:#0f7a6e;}
+  .ctkm-note .chev{color:var(--mint);font-weight:700;}
+  .ctkm-note:hover{background:#dcf4ee;}
 
   .loading-msg{text-align:center;color:var(--muted);font-size:12.5px;padding:12px;}
 
-  /* overlay chung cho Cài đặt & Cấu hình */
   .overlay{position:fixed;inset:0;background:rgba(10,16,28,.55);z-index:90;display:flex;align-items:flex-end;justify-content:center;}
   .overlay.hidden{display:none;}
   .sheet{background:var(--panel);width:100%;max-width:520px;max-height:85vh;overflow:auto;border-radius:18px 18px 0 0;padding:18px 18px calc(18px + var(--safe-bottom));}
@@ -78,19 +86,30 @@
   </div>
 </header>
 
-<div class="day-list" id="dayList">
-  <div class="loading-msg" id="topLoading">Đang tải...</div>
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr>
+        <th>Ngày</th><th>CV định kỳ</th><th>CTKM</th><th>Deadline</th><th>Phát sinh</th>
+      </tr>
+    </thead>
+    <tbody id="tableBody">
+      <tr><td colspan="5" class="loading-msg">Đang tải...</td></tr>
+    </tbody>
+  </table>
 </div>
 
 <!-- Cài đặt kết nối -->
 <div class="overlay hidden" id="settingsOverlay">
   <div class="sheet">
     <h3>Cài đặt kết nối</h3>
-    <p>Dán URL Web App để đồng bộ giữa các máy, và URL của tool "Tra cứu CTKM" để tự lấy ngày CT mới/kết thúc.</p>
+    <p>Dán URL Web App để đồng bộ giữa các máy, và URL của tool "Tra cứu CTKM" để tự đếm CT mới/kết thúc.</p>
     <label>URL backend Check List CV</label>
     <input type="text" id="apiUrlInput" placeholder="https://script.google.com/macros/s/xxxxx/exec">
     <label>URL backend Tra cứu CTKM (tuỳ chọn)</label>
     <input type="text" id="ctkmUrlInput" placeholder="https://script.google.com/macros/s/yyyyy/exec">
+    <label>Đường dẫn tới trang Tra cứu CTKM (để bấm chuyển qua)</label>
+    <input type="text" id="ctkmSiteInput" placeholder="../tra-cuu-ctkm/">
     <div class="row">
       <button class="btn-close" id="settingsCloseBtn">Đóng</button>
       <button class="btn-save" id="settingsSaveBtn">Lưu &amp; tải lại</button>
@@ -121,6 +140,8 @@ const el = (tag, cls, html) => { const e=document.createElement(tag); if(cls) e.
 /* ============ kết nối ============ */
 const LS_API = "clcv_api_url";
 const LS_CTKM = "clcv_ctkm_api_url";
+const LS_CTKM_SITE = "clcv_ctkm_site_url";
+const DEFAULT_CTKM_SITE = "../tra-cuu-ctkm/";
 
 function apiUrl(){
   const s = localStorage.getItem(LS_API);
@@ -133,6 +154,10 @@ function ctkmApiUrl(){
   if(s && s.trim()) return s.trim();
   if(typeof CTKM_API_URL==="string" && CTKM_API_URL.indexOf("PASTE_")!==0) return CTKM_API_URL.trim();
   return "";
+}
+function ctkmSiteUrl(){
+  const s = localStorage.getItem(LS_CTKM_SITE);
+  return (s && s.trim()) || DEFAULT_CTKM_SITE;
 }
 function apiGet(params){
   const qs = new URLSearchParams(params).toString();
@@ -154,16 +179,15 @@ function todayStr(){ return fmtISO(new Date()); }
 
 /* ============ state ============ */
 const state = {
-  order: [],          // mảng dateStr tăng dần, các ngày đã tải
-  days: new Map(),     // dateStr -> day payload từ server
-  ctkmByDate: new Map(), // dateStr -> {start:[ten..], end:[ten..]}
-  loadingMore: false,
-  groupConfig: null
+  order: [],
+  days: new Map(),
+  ctkmByDate: new Map(), // dateStr -> {start:n, end:n}
+  loadingMore: false
 };
 
 const WINDOW_BEFORE = 2, WINDOW_AFTER = 2, LOAD_CHUNK = 5;
 
-/* ============ CTKM tự động ============ */
+/* ============ CTKM — chỉ đếm số lượng ============ */
 async function loadCtkmIndex(){
   if(!ctkmApiUrl()) return;
   try{
@@ -171,33 +195,31 @@ async function loadCtkmIndex(){
     if(!res.ok || !res.data || !res.data.tongHop) return;
     const idx = new Map();
     res.data.tongHop.forEach(p=>{
-      const ten = p.ten || p.tenCTKM || p.name || "CTKM";
-      if(p.batDau){ const k=String(p.batDau).slice(0,10); if(!idx.has(k)) idx.set(k,{start:[],end:[]}); idx.get(k).start.push(ten); }
-      if(p.ketThuc){ const k=String(p.ketThuc).slice(0,10); if(!idx.has(k)) idx.set(k,{start:[],end:[]}); idx.get(k).end.push(ten); }
+      if(p.batDau){ const k=String(p.batDau).slice(0,10); if(!idx.has(k)) idx.set(k,{start:0,end:0}); idx.get(k).start++; }
+      if(p.ketThuc){ const k=String(p.ketThuc).slice(0,10); if(!idx.has(k)) idx.set(k,{start:0,end:0}); idx.get(k).end++; }
     });
     state.ctkmByDate = idx;
   }catch(err){ console.error("CTKM auto-link lỗi:", err); }
 }
 
-/* ============ render ============ */
-function renderChecklistSection(day){
-  const wrap = el("div","sec");
-  wrap.appendChild(el("h4",null,"CV định kỳ"));
-  if(!day.checklist.length) wrap.appendChild(el("div","empty-hint","Chưa có mục nào — cấu hình ở 🗓️"));
-  day.checklist.forEach((c,idx)=>{
+/* ============ render từng ô ============ */
+function escapeHtml(s){ return String(s).replace(/[&<>"']/g, c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])); }
+
+function renderChecklistCell(day){
+  const td = el("td","col-def");
+  if(!day.checklist.length){ td.appendChild(el("div","empty-hint","— cấu hình ở 🗓️")); return td; }
+  day.checklist.forEach(c=>{
     const row = el("label","chk-row"+(c.done?" done":""));
     const cb = el("input"); cb.type="checkbox"; cb.checked=!!c.done;
     cb.onchange = async ()=>{
       c.done = cb.checked;
       row.className = "chk-row"+(c.done?" done":"");
-      try{ await apiPost({ action:"saveChecklist", date: day.date, checklist: day.checklist }); }
-      catch(e){ console.error(e); }
+      try{ await apiPost({ action:"saveChecklist", date: day.date, checklist: day.checklist }); }catch(e){ console.error(e); }
     };
-    row.appendChild(cb);
-    row.appendChild(el("span",null,c.item));
-    wrap.appendChild(row);
+    row.appendChild(cb); row.appendChild(el("span",null,c.item));
+    td.appendChild(row);
   });
-  return wrap;
+  return td;
 }
 
 function renderItemRow(day, type, item){
@@ -219,19 +241,15 @@ function renderItemRow(day, type, item){
   return row;
 }
 
-function escapeHtml(s){ return String(s).replace(/[&<>"']/g, c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])); }
-
-function renderItemsSection(day, type, title, autoLines){
-  const wrap = el("div","sec");
-  wrap.appendChild(el("h4",null,title));
-  (autoLines||[]).forEach(t=> wrap.appendChild(el("div","auto-row","🔄 "+escapeHtml(t))) );
+function renderItemsCell(day, type){
+  const td = el("td","col-def");
   const list = el("div");
   (day.items[type]||[]).forEach(item=> list.appendChild(renderItemRow(day, type, item)) );
-  wrap.appendChild(list);
+  td.appendChild(list);
 
   const addRow = el("div","add-row");
-  const input = el("input"); input.type="text"; input.placeholder="Thêm dòng...";
-  const btn = el("button",null,"Thêm");
+  const input = el("input"); input.type="text"; input.placeholder="Thêm...";
+  const btn = el("button",null,"+");
   const doAdd = async ()=>{
     const text = input.value.trim();
     if(!text) return;
@@ -244,38 +262,38 @@ function renderItemsSection(day, type, title, autoLines){
   btn.onclick = doAdd;
   input.onkeydown = (e)=>{ if(e.key==="Enter") doAdd(); };
   addRow.appendChild(input); addRow.appendChild(btn);
-  wrap.appendChild(addRow);
-  return wrap;
+  td.appendChild(addRow);
+  return td;
 }
 
-function renderDayCard(day){
-  const card = el("div","day-card"+(day.isToday?" today":""));
-  card.id = "day-"+day.date;
-  const head = el("div","day-head");
-  head.appendChild(el("span","d", fmtVN(day.date)));
-  head.appendChild(el("span","w", day.weekday));
-  if(day.isToday) head.appendChild(el("span","today-tag","HÔM NAY"));
-  card.appendChild(head);
+function renderCtkmCell(day){
+  const td = el("td","col-ctkm");
+  const c = state.ctkmByDate.get(day.date);
+  const start = c ? c.start : 0, end = c ? c.end : 0;
+  const a = el("a","ctkm-note");
+  a.href = ctkmSiteUrl();
+  a.innerHTML = `<span><b>${start}</b> CT mới · <b>${end}</b> CT kết thúc</span><span class="chev">Xem tại Tra cứu CTKM ›</span>`;
+  td.appendChild(a);
+  return td;
+}
 
-  card.appendChild(renderChecklistSection(day));
+function renderDayRow(day){
+  const tr = el("tr"); tr.id = "day-"+day.date;
+  if(day.isToday) tr.className = "today";
 
-  const ctkmAuto = state.ctkmByDate.get(day.date);
-  const autoLines = [];
-  if(ctkmAuto){
-    ctkmAuto.start.forEach(t=> autoLines.push("CT mới: "+t));
-    ctkmAuto.end.forEach(t=> autoLines.push("CT kết thúc: "+t));
-  }
-  card.appendChild(renderItemsSection(day, "ctkm", "CTKM", autoLines));
-  card.appendChild(renderItemsSection(day, "deadline", "Deadline", null));
-  card.appendChild(renderItemsSection(day, "phatsinh", "Phát sinh", null));
-
-  return card;
+  const tdDate = el("td","col-date", `${fmtVN(day.date)}<span class="w">${day.weekday}</span>`);
+  tr.appendChild(tdDate);
+  tr.appendChild(renderChecklistCell(day));
+  tr.appendChild(renderCtkmCell(day));
+  tr.appendChild(renderItemsCell(day, "deadline"));
+  tr.appendChild(renderItemsCell(day, "phatsinh"));
+  return tr;
 }
 
 function rerenderAll(){
-  const list = $("#dayList");
-  list.innerHTML = "";
-  state.order.forEach(d=> list.appendChild(renderDayCard(state.days.get(d))) );
+  const body = $("#tableBody");
+  body.innerHTML = "";
+  state.order.forEach(d=> body.appendChild(renderDayRow(state.days.get(d))) );
 }
 
 /* ============ tải dữ liệu ============ */
@@ -287,12 +305,12 @@ async function fetchRange(from, to){
 
 async function loadInitial(){
   if(!apiUrl()){
-    $("#dayList").innerHTML = '<div class="loading-msg">Chưa cấu hình kết nối — bấm ⚙️ để nhập URL backend.</div>';
+    $("#tableBody").innerHTML = '<tr><td colspan="5" class="loading-msg">Chưa cấu hình kết nối — bấm ⚙️ để nhập URL backend.</td></tr>';
     return;
   }
   const t = todayStr();
   const from = addDaysStr(t, -WINDOW_BEFORE), to = addDaysStr(t, WINDOW_AFTER);
-  $("#dayList").innerHTML = '<div class="loading-msg">Đang tải...</div>';
+  $("#tableBody").innerHTML = '<tr><td colspan="5" class="loading-msg">Đang tải...</td></tr>';
   try{
     await loadCtkmIndex();
     const days = await fetchRange(from, to);
@@ -302,7 +320,7 @@ async function loadInitial(){
     if(todayEl) todayEl.scrollIntoView({ block:"center" });
   }catch(err){
     console.error(err);
-    $("#dayList").innerHTML = '<div class="loading-msg">Không tải được dữ liệu — kiểm tra lại URL ở ⚙️.</div>';
+    $("#tableBody").innerHTML = '<tr><td colspan="5" class="loading-msg">Không tải được dữ liệu — kiểm tra lại URL ở ⚙️.</td></tr>';
   }
 }
 
@@ -315,7 +333,7 @@ async function loadMoreBefore(){
   try{
     const prevHeight = document.body.scrollHeight;
     const days = await fetchRange(from, to);
-    days.forEach(d=>{ if(!state.days.has(d.date)){ state.days.set(d.date,d); } });
+    days.forEach(d=>{ if(!state.days.has(d.date)) state.days.set(d.date,d); });
     state.order = days.map(d=>d.date).filter(d=>!state.order.includes(d)).concat(state.order);
     rerenderAll();
     window.scrollTo(0, document.body.scrollHeight - prevHeight);
@@ -346,14 +364,16 @@ window.addEventListener("scroll", ()=>{
 $("#settingsBtn").onclick = ()=>{
   $("#apiUrlInput").value = localStorage.getItem(LS_API) || (apiUrl()||"");
   $("#ctkmUrlInput").value = localStorage.getItem(LS_CTKM) || (ctkmApiUrl()||"");
+  $("#ctkmSiteInput").value = localStorage.getItem(LS_CTKM_SITE) || ctkmSiteUrl();
   $("#settingsOverlay").classList.remove("hidden");
 };
 $("#settingsCloseBtn").onclick = ()=> $("#settingsOverlay").classList.add("hidden");
 $("#settingsOverlay").addEventListener("click",(e)=>{ if(e.target.id==="settingsOverlay") $("#settingsOverlay").classList.add("hidden"); });
 $("#settingsSaveBtn").onclick = ()=>{
-  const a = $("#apiUrlInput").value.trim(), c = $("#ctkmUrlInput").value.trim();
+  const a = $("#apiUrlInput").value.trim(), c = $("#ctkmUrlInput").value.trim(), s = $("#ctkmSiteInput").value.trim();
   if(a) localStorage.setItem(LS_API, a);
   if(c) localStorage.setItem(LS_CTKM, c);
+  if(s) localStorage.setItem(LS_CTKM_SITE, s);
   $("#settingsOverlay").classList.add("hidden");
   state.order = []; state.days.clear();
   loadInitial();
@@ -368,7 +388,6 @@ $("#configBtn").onclick = async ()=>{
   try{
     const res = await apiGet({ action:"config" });
     if(!res.ok) throw new Error(res.error);
-    state.groupConfig = res.items;
     wrap.innerHTML = "";
     ["T2T4","T5","T6","T7","CN"].forEach(g=>{
       const label = el("label",null, GROUP_LABELS[g]);
