@@ -61,6 +61,12 @@
   .ctkm-note:hover{background:#dcf4ee;}
 
   .loading-msg{text-align:center;color:var(--muted);font-size:12.5px;padding:12px;}
+  .more-btn-wrap{max-width:900px;margin:0 auto;padding:0 10px;display:flex;justify-content:center;}
+  .more-btn{
+    border:1px solid var(--line);background:var(--panel);color:var(--ink);border-radius:10px;
+    padding:9px 16px;font-size:12.5px;font-weight:700;cursor:pointer;margin:4px 0 10px;
+  }
+  .more-btn:disabled{opacity:.5;cursor:default;}
 
   .overlay{position:fixed;inset:0;background:rgba(10,16,28,.55);z-index:90;display:flex;align-items:flex-end;justify-content:center;}
   .overlay.hidden{display:none;}
@@ -86,6 +92,7 @@
   </div>
 </header>
 
+<div class="more-btn-wrap"><button class="more-btn" id="btnBefore">⬆️ Xem ngày trước đó</button></div>
 <div class="table-wrap">
   <table>
     <thead>
@@ -98,6 +105,7 @@
     </tbody>
   </table>
 </div>
+<div class="more-btn-wrap"><button class="more-btn" id="btnAfter">⬇️ Xem thêm ngày sau</button></div>
 
 <!-- Cài đặt kết nối -->
 <div class="overlay hidden" id="settingsOverlay">
@@ -327,6 +335,7 @@ async function loadInitial(){
 async function loadMoreBefore(){
   if(state.loadingMore || !state.order.length) return;
   state.loadingMore = true;
+  const btn = $("#btnBefore"); btn.disabled = true; btn.textContent = "Đang tải...";
   const earliest = state.order[0];
   const to = addDaysStr(earliest, -1);
   const from = addDaysStr(to, -(LOAD_CHUNK-1));
@@ -336,14 +345,16 @@ async function loadMoreBefore(){
     days.forEach(d=>{ if(!state.days.has(d.date)) state.days.set(d.date,d); });
     state.order = days.map(d=>d.date).filter(d=>!state.order.includes(d)).concat(state.order);
     rerenderAll();
-    window.scrollTo(0, document.body.scrollHeight - prevHeight);
+    window.scrollTo(0, document.body.scrollHeight - prevHeight + window.scrollY);
   }catch(e){ console.error(e); }
   state.loadingMore = false;
+  btn.disabled = false; btn.textContent = "⬆️ Xem ngày trước đó";
 }
 
 async function loadMoreAfter(){
   if(state.loadingMore || !state.order.length) return;
   state.loadingMore = true;
+  const btn = $("#btnAfter"); btn.disabled = true; btn.textContent = "Đang tải...";
   const latest = state.order[state.order.length-1];
   const from = addDaysStr(latest, 1);
   const to = addDaysStr(from, LOAD_CHUNK-1);
@@ -353,12 +364,11 @@ async function loadMoreAfter(){
     rerenderAll();
   }catch(e){ console.error(e); }
   state.loadingMore = false;
+  btn.disabled = false; btn.textContent = "⬇️ Xem thêm ngày sau";
 }
 
-window.addEventListener("scroll", ()=>{
-  if(window.scrollY < 300) loadMoreBefore();
-  if(window.scrollY + window.innerHeight > document.body.scrollHeight - 400) loadMoreAfter();
-});
+$("#btnBefore").onclick = loadMoreBefore;
+$("#btnAfter").onclick = loadMoreAfter;
 
 /* ============ Cài đặt kết nối ============ */
 $("#settingsBtn").onclick = ()=>{
