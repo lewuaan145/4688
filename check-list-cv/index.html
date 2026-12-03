@@ -108,6 +108,22 @@
   .col-ctkm{min-width:190px;}
   .col-ctkm .ctkm-note{margin-bottom:5px;}
   .add-err{font-size:11.5px;color:#c2410c;margin-top:3px;}
+
+  /* ===== bấm cả dòng để tick, đỡ phải nhắm vào ô nhỏ ===== */
+  .item-row,.chk-row{cursor:pointer;user-select:none;-webkit-user-select:none;touch-action:manipulation;
+    -webkit-tap-highlight-color:transparent;padding:5px 4px;border-radius:7px;}
+  .item-row:hover,.chk-row:hover{background:rgba(0,0,0,.045);}
+  .item-row:active,.chk-row:active{background:rgba(0,0,0,.09);}
+  .item-row .del{padding:4px 9px;}
+  .item-row.saving{opacity:.55;}
+  .item-row.failed{background:#fdecec;}
+  .item-row .retry{font-size:11.5px;font-weight:700;color:#c2410c;flex:none;padding:2px 6px;border:1px solid #f5b5a0;border-radius:6px;background:#fff;}
+  /* ===== trạng thái lưu ===== */
+  .save-pill{position:fixed;right:14px;bottom:14px;z-index:60;padding:7px 13px;border-radius:999px;font-size:12.5px;font-weight:700;
+    color:#fff;background:#334155;box-shadow:0 4px 14px rgba(0,0,0,.25);opacity:0;transform:translateY(8px);pointer-events:none;transition:opacity .2s,transform .2s;}
+  .save-pill.show{opacity:1;transform:none;}
+  .save-pill.ok{background:#15803d;}
+  .save-pill.err{background:#c2410c;pointer-events:auto;cursor:pointer;}
 </style>
 </head>
 <body>
@@ -169,6 +185,7 @@
   </div>
 </div>
 
+<div id="savePill" class="save-pill"></div>
 <script>
 (function(){
 "use strict";
@@ -224,6 +241,7 @@ const state = {
   loading: { up:false, down:false },
   error:   { up:false, down:false },
   gen: 0,               // tăng khi tải lại từ đầu để bỏ qua phản hồi cũ
+  loadedToday: null, lastRefresh: 0,
   rowH: 0,              // chiều cao trung bình 1 dòng thật, dùng cho dòng "đang tải"
   ctkmByDate: new Map()
 };
@@ -255,7 +273,7 @@ function ctkmDateKey(v){
 }
 
 /* ---- lưu tạm trên máy để mở lên là có ngay, rồi cập nhật ngầm ---- */
-const LS_CTKM_CACHE = "clcv_ctkm_cache_v1", LS_DAYS_CACHE = "clcv_days_cache_v1";
+const LS_CTKM_CACHE = "clcv_ctkm_cache_v2", LS_DAYS_CACHE = "clcv_days_cache_v1";
 function lsGet(k){ try{ return JSON.parse(localStorage.getItem(k)||"null"); }catch(e){ return null; } }
 function lsSet(k,v){ try{ localStorage.setItem(k, JSON.stringify(v)); }catch(e){} }
 
@@ -271,7 +289,11 @@ async function loadCtkmIndex(){
     if(!res.ok || !res.data || !res.data.tongHop) return false;
     const idx = new Map();
     const bump = (k,f)=>{ if(!k) return; if(!idx.has(k)) idx.set(k,{start:0,end:0}); idx.get(k)[f]++; };
-    res.data.tongHop.forEach(p=>{ bump(ctkmDateKey(p.batDau),"start"); bump(ctkmDateKey(p.ketThuc),"end"); });
+    res.data.tongHop.forEach(p=>{
+      bump(ctkmDateKey(p.batDau), "start");
+      const ek = ctkmDateKey(p.ketThuc);
+      bump(ek ? addDaysStr(ek, 1) : null, "end");   // CT kết thúc hôm nay -> hiện ở ngày mai (ngày cần gỡ/chốt)
+    });
     state.ctkmByDate = idx;
     lsSet(LS_CTKM_CACHE, { url: ctkmApiUrl(), idx: Object.fromEntries(idx) });
     return true;
@@ -284,6 +306,55 @@ function refreshCtkmCells(){
   });
 }
 
+/* ============ ghi dữ liệu: xếp hàng, lạc quan, có báo trạng thái ============
+   - Mọi thao tác (thêm/tick/xóa) hiện lên màn hình NGAY, gửi backend nền theo đúng thứ tự.
+   - Lỗi thì hoàn lại / đánh dấu "lưu lại" chứ không im lặng. */
+const pill = $("#savePill");
+let pending = 0, chain = Promise.resolve(), pillTimer = null, flash = null;
+function pillUpdate(){
+  clearTimeout(pillTimer);
+  const failed = document.querySelectorAll(".item-row.failed").length;
+  if(pending > 0){ pill.className = "save-pill show"; pill.textContent = "Đang lưu…" + (pending>1 ? " ("+pending+")" : ""); }
+  else if(failed){ pill.className = "save-pill show err"; pill.textContent = "⚠ " + failed + " mục chưa lưu được — bấm ⟳ ở dòng đỏ để lưu lại"; }
+  else if(flash){
+    pill.className = "save-pill show err"; pill.textContent = flash;
+    pillTimer = setTimeout(()=>{ flash = null; pillUpdate(); }, 3500);
+  }
+  else{ pill.className = "save-pill show ok"; pill.textContent = "Đã lưu ✓"; pillTimer = setTimeout(()=>{ if(!pending) pill.className = "save-pill"; }, 1200); }
+}
+pill.onclick = ()=>{ flash = null; if(!pending && !document.querySelector(".item-row.failed")) pill.className = "save-pill"; };
+function enqueue(job){
+  pending++; pillUpdate();
+  const p = chain.then(job);
+  chain = p.catch(()=>{});
+  return p.then(r=>{ pending--; flash = null; pillUpdate(); return r; },
+                e=>{ pending--; flash = "⚠ Lưu không được — đã hoàn lại"; pillUpdate(); throw e; });
+}
+/* p: object hoặc hàm trả về object (tính lúc tới lượt gửi); null = bỏ qua.
+   onOk(res) chạy NGAY trong lượt gửi, trước lượt kế tiếp (để id thật có sẵn cho các thao tác xếp hàng phía sau). */
+function post(p, onOk){
+  return enqueue(async ()=>{
+    const payload = typeof p === "function" ? p() : p;
+    if(!payload) return { ok:true };
+    const r = await apiPost(payload);
+    if(!r || !r.ok) throw new Error((r && r.error) || "backend không nhận");
+    if(onOk) onOk(r);
+    return r;
+  });
+}
+window.addEventListener("beforeunload", e=>{ if(pending > 0){ e.preventDefault(); e.returnValue = ""; } });
+
+/* Bấm vào BẤT KỲ chỗ nào của dòng (1 hay 2 lần) đều đổi đúng 1 lần. */
+function tapToggle(row, cb, apply){
+  let last = 0;
+  cb.style.pointerEvents = "none";
+  row.addEventListener("click", e=>{
+    if(e.target.closest(".del,.retry")) return;
+    const now = Date.now(); if(now - last < 350) return; last = now;
+    cb.checked = !cb.checked; apply(cb.checked);
+  });
+}
+
 /* ============ render từng ô ============ */
 function escapeHtml(s){ return String(s).replace(/[&<>"']/g, c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])); }
 
@@ -291,35 +362,60 @@ function renderChecklistCell(day){
   const td = el("td","col-def");
   if(!day.checklist.length){ td.appendChild(el("div","empty-hint","— cấu hình ở 🗓️")); return td; }
   day.checklist.forEach(c=>{
-    const row = el("label","chk-row"+(c.done?" done":""));
+    const row = el("div","chk-row"+(c.done?" done":""));
     const cb = el("input"); cb.type="checkbox"; cb.checked=!!c.done;
-    cb.onchange = async ()=>{
-      c.done = cb.checked; persistDays();
-      row.className = "chk-row"+(c.done?" done":"");
-      try{ await apiPost({ action:"saveChecklist", date: day.date, checklist: day.checklist }); }catch(e){ console.error(e); }
-    };
     row.appendChild(cb); row.appendChild(el("span",null,c.item));
+    tapToggle(row, cb, v=>{
+      c.done = v; row.className = "chk-row"+(v?" done":""); persistDays();
+      post(()=>({ action:"saveChecklist", date: day.date, checklist: day.checklist }))
+        .catch(()=>{ c.done = !v; cb.checked = !v; row.className = "chk-row"+(c.done?" done":""); persistDays(); });
+    });
     td.appendChild(row);
   });
   return td;
 }
 
+let tmpSeq = 0;
 function renderItemRow(day, type, item){
   const row = el("div","item-row"+(item.done?" done":""));
   const cb = el("input"); cb.type="checkbox"; cb.checked=!!item.done;
-  cb.onchange = async ()=>{
-    item.done = cb.checked; persistDays();
-    row.className = "item-row"+(item.done?" done":"");
-    try{ await apiPost({ action:"toggleItem", id:item.id, done:item.done }); }catch(e){ console.error(e); }
-  };
   const txt = el("span","txt", escapeHtml(item.text));
   const del = el("span","del","✕");
-  del.onclick = async ()=>{
-    row.remove();
-    day.items[type] = day.items[type].filter(i=>i.id!==item.id); persistDays();
-    try{ await apiPost({ action:"deleteItem", id:item.id }); }catch(e){ console.error(e); }
-  };
   row.appendChild(cb); row.appendChild(txt); row.appendChild(del);
+  const paint = ()=>{ row.classList.toggle("done", !!item.done); cb.checked = !!item.done; };
+  const isTmp = ()=> String(item.id).indexOf("tmp-") === 0;
+
+  tapToggle(row, cb, v=>{
+    item.done = v; paint(); persistDays();
+    post(()=> isTmp() ? null : { action:"toggleItem", id:item.id, done:item.done })
+      .catch(()=>{ item.done = !v; paint(); persistDays(); });
+  });
+
+  del.onclick = e=>{
+    e.stopPropagation();
+    const parent = row.parentNode, next = row.nextSibling;
+    row.remove();
+    day.items[type] = (day.items[type]||[]).filter(i=>i!==item); persistDays();
+    post(()=> isTmp() ? null : { action:"deleteItem", id:item.id })
+      .catch(()=>{                                        // xóa không được: đưa dòng trở lại
+        (day.items[type] = day.items[type]||[]).push(item);
+        if(parent) parent.insertBefore(row, next && next.parentNode === parent ? next : null);
+        persistDays();
+      });
+  };
+
+  const startSave = ()=>{                                 // mục mới: hiện ngay, lưu nền
+    row.classList.remove("failed"); row.classList.add("saving");
+    const old = row.querySelector(".retry"); if(old) old.remove();
+    post({ action:"addItem", date:day.date, type, text:item.text }, res=>{ item.id = res.item.id; delete item._failed; })
+    .then(()=>{ row.classList.remove("saving"); persistDays(); })
+    .catch(()=>{
+      item._failed = true; row.classList.remove("saving"); row.classList.add("failed");
+      const r = el("span","retry","⟳ lưu lại"); r.onclick = e=>{ e.stopPropagation(); startSave(); };
+      row.insertBefore(r, del); pillUpdate();
+    });
+  };
+  if(item._new){ delete item._new; startSave(); }
   return row;
 }
 
@@ -333,23 +429,19 @@ function renderItemsCell(day, type){
   const addRow = el("div","add-row");
   const input = el("input"); input.type="text"; input.placeholder="Thêm...";
   const btn = el("button",null,"+");
-  const err = el("div","add-err");
-  const doAdd = async ()=>{
+  const doAdd = ()=>{
     const text = input.value.trim();
     if(!text) return;
-    input.value=""; err.textContent="";
-    try{
-      const res = await apiPost({ action:"addItem", date:day.date, type, text });
-      if(!res || !res.ok) throw new Error((res && res.error) || "backend không nhận");
-      if(!day.items[type]) day.items[type] = [];
-      day.items[type].push(res.item); persistDays();
-      list.appendChild(renderItemRow(day,type,res.item));
-    }catch(e){ console.error(e); input.value = text; err.textContent = "Không lưu được: " + e.message; }
+    input.value = ""; input.focus();                      // gõ tiếp được ngay
+    if(!day.items[type]) day.items[type] = [];
+    const item = { id:"tmp-"+(++tmpSeq), text, done:false, _new:true };
+    day.items[type].push(item);
+    list.appendChild(renderItemRow(day, type, item));     // hiện ngay, backend lưu nền
   };
   btn.onclick = doAdd;
-  input.onkeydown = (e)=>{ if(e.key==="Enter") doAdd(); };
+  input.onkeydown = e=>{ if(e.key==="Enter") doAdd(); };
   addRow.appendChild(input); addRow.appendChild(btn);
-  td.appendChild(addRow); td.appendChild(err);
+  td.appendChild(addRow);
   return td;
 }
 
@@ -447,7 +539,12 @@ function setSkelText(ds, text, retry){
 let persistT = null;
 function doPersist(){
   const t = todayStr(), from = addDaysStr(t,-INIT_BEFORE), to = addDaysStr(t,INIT_AFTER), out = {};
-  state.days.forEach((d,k)=>{ if(k >= from && k <= to) out[k] = d; });
+  state.days.forEach((d,k)=>{
+    if(k < from || k > to) return;
+    const c = JSON.parse(JSON.stringify(d, (kk,v)=> (kk && kk[0]==="_") ? undefined : v));
+    if(c.items) for(const ty in c.items) c.items[ty] = (c.items[ty]||[]).filter(i=> String(i.id).indexOf("tmp-") !== 0);
+    out[k] = c;
+  });
   if(Object.keys(out).length) lsSet(LS_DAYS_CACHE, { url: apiUrl(), days: out });
 }
 function persistDays(){                    // tối đa 1 lần lưu mỗi 0,6s, luôn lưu bản mới nhất
@@ -465,8 +562,9 @@ function mergeFresh(arr, dates, retry){
     arr.forEach(fresh=>{
       const ds = fresh.date, tr = state.rows.get(ds); if(!tr) return;
       const old = state.days.get(ds);
-      if(old && JSON.stringify(old) === JSON.stringify(fresh)) return;
-      if(old && tr.contains(document.activeElement)) return;
+      const sig = d=> JSON.stringify(d, (k,v)=> (k && k[0]==="_") ? undefined : v);
+      if(old && sig(old) === sig(fresh)) return;
+      if(old && (tr.contains(document.activeElement) || tr.querySelector(".saving,.failed"))) return;
       state.days.set(ds, fresh);
       const nt = renderDayRow(fresh); tr.replaceWith(nt); state.rows.set(ds, nt);
     });
@@ -558,6 +656,7 @@ async function loadInitial(skipCache){
   }
   const t = todayStr(), from = addDaysStr(t,-INIT_BEFORE), to = addDaysStr(t,INIT_AFTER);
   const dates = listDates(from, to);
+  state.loadedToday = t; state.lastRefresh = Date.now();
 
   // 1) hiện ngay những gì đã lưu trên máy (nếu có)
   let hadCache = false;
@@ -600,6 +699,24 @@ async function loadInitial(skipCache){
 }
 
 function resetAll(){ loadInitial(true); }
+
+/* Quay lại trang sau một lúc: qua ngày mới thì dựng lại quanh hôm nay, không thì làm mới nhẹ ở nền. */
+async function softRefresh(){
+  if(pending > 0 || state.loading.up || state.loading.down || !state.first) return;
+  const gen = state.gen, t = todayStr();
+  if(t !== state.loadedToday){ loadInitial(); return; }
+  const from = addDaysStr(t,-INIT_BEFORE), to = addDaysStr(t,INIT_AFTER);
+  try{
+    const arr = await fetchRange(from, to);
+    if(gen !== state.gen || pending > 0) return;
+    mergeFresh(arr, listDates(from,to).filter(d=>state.rows.has(d)));
+    state.lastRefresh = Date.now();
+    loadCtkmIndex().then(ok=>{ if(ok && gen === state.gen) refreshCtkmCells(); });
+  }catch(e){ console.error(e); }
+}
+document.addEventListener("visibilitychange", ()=>{
+  if(document.visibilityState === "visible" && Date.now() - state.lastRefresh > 180000) softRefresh();
+});
 
 function goToday(){
   const t = todayStr();
