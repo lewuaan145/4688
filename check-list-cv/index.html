@@ -215,16 +215,16 @@ function ctkmSiteUrl(){
   const s = localStorage.getItem(LS_CTKM_SITE);
   return (s && s.trim()) || DEFAULT_CTKM_SITE;
 }
-function apiGet(params){
-  const qs = new URLSearchParams(params).toString();
-  return fetch(`${apiUrl()}?${qs}`).then(r=>r.json());
+function apiGet(params){                       // "_" + no-store: không cho trình duyệt dùng lại kết quả cũ
+  const qs = new URLSearchParams(Object.assign({}, params, { _: Date.now() })).toString();
+  return fetch(`${apiUrl()}?${qs}`, { cache:"no-store" }).then(r=>r.json());
 }
 function apiPost(payload){
   return fetch(apiUrl(), { method:"POST", headers:{"Content-Type":"text/plain;charset=utf-8"}, body: JSON.stringify(payload) }).then(r=>r.json());
 }
 function ctkmApiGet(params){
-  const qs = new URLSearchParams(params).toString();
-  return fetch(`${ctkmApiUrl()}?${qs}`).then(r=>r.json());
+  const qs = new URLSearchParams(Object.assign({}, params, { _: Date.now() })).toString();
+  return fetch(`${ctkmApiUrl()}?${qs}`, { cache:"no-store" }).then(r=>r.json());
 }
 
 /* ============ ngày tháng ============ */
@@ -412,9 +412,10 @@ async function flushOutbox(){
         if(op.kind === "add" && op.tries > 1){ const hit = await findSavedAdd(op); if(hit) res = { ok:true, item:{ id: hit.id } }; }
         if(!res) res = await apiPost(payload);
       }catch(e){ scheduleRetry(); return; }                                      // lỗi mạng: giữ nguyên, thử lại sau
+      if(res && res.ok === false && res.retry){ scheduleRetry(); return; }     // server bận (hết thời gian chờ khoá): giữ nguyên, gửi lại sau
       outbox.ops.shift();
       if(!res || !res.ok){ saveOutbox(); onOpFailed(op, (res && res.error) || "backend không nhận"); pillUpdate(); continue; }
-      if(op.kind === "add"){ outbox.idMap[op.tmp] = res.item.id; onAdded(op.tmp, res.item.id); verifyType(op.date, op.type, res.item.id); }
+      if(op.kind === "add"){ outbox.idMap[op.tmp] = res.item.id; onAdded(op.tmp, res.item.id); verifyType(op.date, op.type, res.item.id, op.text); }
       if(op.kind === "del") deletedIds.add(String(op._rid));
       saveOutbox(); flash = null; retryDelay = 3000; pillUpdate();
     }
@@ -422,22 +423,27 @@ async function flushOutbox(){
   }finally{ flushing = false; pillUpdate(); }
 }
 
-/* Kiểm tra 1 lần cho mỗi loại: backend có thật sự TRẢ LẠI mục vừa lưu không? (nếu không, dữ liệu sẽ "mất" khi tải lại) */
+/* Kiểm tra 1 lần cho mỗi loại: backend có thật sự TRẢ LẠI mục vừa lưu không? (nếu không, dữ liệu sẽ "mất" khi tải lại)
+   Hỏi lại tối đa 3 lần (ngay, +4s, +10s) vì backend có thể trả dữ liệu cũ vài giây; khớp theo id HOẶC theo nội dung. */
 const verified = {}, deletedIds = new Set();
-async function verifyType(date, type, id){
+async function verifyType(date, type, id, text){
   if(verified[type]) return;
   verified[type] = "checking";
+  let last = "";
   try{
-    const arr = await fetchRange(date, date);
-    const day = arr.find(d=> d.date === date);
-    const ok = !!(day && ((day.items || {})[type] || []).some(i=> String(i.id) === String(id)));
-    const goneByUser = deletedIds.has(String(id)) || outbox.ops.some(o=> o.kind === "del" && String(resolveId(o.id)) === String(id));
-    if(!ok && goneByUser){ delete verified[type]; return; }      // bạn vừa xóa mục này: chưa kết luận được
-    verified[type] = ok;
-    if(!ok){
-      warn = '⚠ Backend đã nhận nhưng KHÔNG trả lại mục loại "' + type + '" — dữ liệu sẽ biến mất khi tải lại. Cần cập nhật Apps Script (gửi mình file code).';
-      console.error("verifyType thất bại:", type, date, id); pillUpdate();
+    for(const wait of [0, 4000, 10000]){
+      if(wait) await new Promise(r=> setTimeout(r, wait));
+      const arr = await fetchRange(date, date);
+      const day = arr.find(d=> d.date === date);
+      const list = (day && day.items && day.items[type]) || [];
+      last = "server trả " + list.length + " mục loại này, id vừa lưu: " + id;
+      if(list.some(i=> String(i.id) === String(id) || i.text === text)){ verified[type] = true; return; }
+      const goneByUser = deletedIds.has(String(id)) || outbox.ops.some(o=> o.kind === "del" && String(resolveId(o.id)) === String(id));
+      if(goneByUser){ delete verified[type]; return; }                      // bạn vừa xóa mục này: chưa kết luận được
     }
+    verified[type] = false;
+    warn = '⚠ Sau 15 giây backend vẫn KHÔNG trả lại mục loại "' + type + '" (' + last + '). Dữ liệu có thể mất khi tải lại — hãy tải lại trang để kiểm tra, nếu mất thì gửi mình file Apps Script.';
+    console.error("verifyType thất bại:", type, date, id, last); pillUpdate();
   }catch(e){ delete verified[type]; }
 }
 window.addEventListener("online", ()=> flushOutbox());
