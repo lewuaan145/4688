@@ -306,43 +306,142 @@ function refreshCtkmCells(){
   });
 }
 
-/* ============ ghi dữ liệu: xếp hàng, lạc quan, có báo trạng thái ============
-   - Mọi thao tác (thêm/tick/xóa) hiện lên màn hình NGAY, gửi backend nền theo đúng thứ tự.
-   - Lỗi thì hoàn lại / đánh dấu "lưu lại" chứ không im lặng. */
+/* ============ ghi dữ liệu: "hộp thư đi" lưu ngay trên máy ============
+   - Mọi thao tác (thêm/tick/xóa) hiện NGAY trên màn hình và được GHI VÀO MÁY trước khi gửi backend.
+   - Gửi nền theo đúng thứ tự. Mất mạng, tắt trang, đóng tab, iOS tạm dừng... thì lần mở sau tự gửi tiếp -> không mất dữ liệu.
+   - Trang luôn hiện cả những thao tác chưa gửi xong, kể cả sau khi mở lại. */
+const LS_OUTBOX = "clcv_outbox_v1";
+let outbox = { ops: [], idMap: {} };           // idMap: id tạm "tmp-..." -> id thật do backend cấp
+{ const o = lsGet(LS_OUTBOX); if(o && o.url === apiUrl() && Array.isArray(o.ops)) outbox = { ops:o.ops, idMap:o.idMap||{} }; }
+function saveOutbox(){ lsSet(LS_OUTBOX, { url: apiUrl(), ops: outbox.ops, idMap: outbox.idMap }); }
+
 const pill = $("#savePill");
-let pending = 0, chain = Promise.resolve(), pillTimer = null, flash = null;
+let flushing = false, retryTimer = null, retryDelay = 3000, flash = null, warn = null, pillTimer = null;
+let opSeq = 0, tmpSeq = 0;
+const tmpReg = new Map();                       // id tạm -> { item, row, ok(realId), fail() }
+const newTmpId = ()=> "tmp-" + Date.now().toString(36) + "-" + (++tmpSeq);
+
 function pillUpdate(){
   clearTimeout(pillTimer);
+  const n = outbox.ops.length;
   const failed = document.querySelectorAll(".item-row.failed").length;
-  if(pending > 0){ pill.className = "save-pill show"; pill.textContent = "Đang lưu…" + (pending>1 ? " ("+pending+")" : ""); }
-  else if(failed){ pill.className = "save-pill show err"; pill.textContent = "⚠ " + failed + " mục chưa lưu được — bấm ⟳ ở dòng đỏ để lưu lại"; }
-  else if(flash){
-    pill.className = "save-pill show err"; pill.textContent = flash;
-    pillTimer = setTimeout(()=>{ flash = null; pillUpdate(); }, 3500);
+  const set = (cls, txt)=>{ pill.className = "save-pill show" + (cls ? " "+cls : ""); pill.textContent = txt; };
+  if(n > 0 && flushing) set("", "Đang lưu… (" + n + ")");
+  else if(n > 0) set("err", "⏳ " + n + " thay đổi chưa gửi được — sẽ tự thử lại (bấm để gửi ngay)");
+  else if(failed) set("err", "⚠ " + failed + " mục chưa lưu được — bấm ⟳ ở dòng đỏ để lưu lại");
+  else if(warn) set("err", warn);
+  else if(flash){ set("err", flash); pillTimer = setTimeout(()=>{ flash = null; pillUpdate(); }, 4000); }
+  else{ set("ok", "Đã lưu ✓"); pillTimer = setTimeout(()=>{ if(!outbox.ops.length) pill.className = "save-pill"; }, 1200); }
+}
+pill.onclick = ()=>{
+  if(outbox.ops.length){ flushOutbox(); return; }
+  warn = null; flash = null;
+  if(!document.querySelector(".item-row.failed")) pill.className = "save-pill";
+};
+
+const resolveId = id => String(id).indexOf("tmp-") === 0 ? outbox.idMap[id] : id;   // undefined = mục chưa từng lưu được
+
+function submit(op){
+  if(op.kind === "chk") outbox.ops = outbox.ops.filter(o=> !(o.kind === "chk" && o.date === op.date && !o.tries));
+  op.uid = "op" + Date.now().toString(36) + (++opSeq); op.tries = 0;
+  outbox.ops.push(op); saveOutbox(); pillUpdate(); flushOutbox();
+}
+
+/* Phủ các thao tác chưa gửi lên dữ liệu 1 ngày (dùng khi mở lại / khi tải dữ liệu mới) để màn hình luôn đúng. */
+function applyOutbox(day){
+  if(!outbox.ops.length) return day;
+  const lists = ()=> Object.values(day.items || {});
+  for(const op of outbox.ops){
+    if(op.kind === "add" && op.date === day.date){
+      day.items = day.items || {};
+      const list = day.items[op.type] = day.items[op.type] || [];
+      const known = outbox.idMap[op.tmp];
+      if(!list.some(i=> i.id === op.tmp || (known !== undefined && i.id === known))) list.push({ id: op.tmp, text: op.text, done: false });
+    }else if(op.kind === "toggle" || op.kind === "del"){
+      const real = resolveId(op.id);
+      lists().forEach(list=>{
+        const i = list.findIndex(x=> x.id === op.id || (real !== undefined && x.id === real));
+        if(i < 0) return;
+        if(op.kind === "toggle") list[i].done = !!op.done; else list.splice(i,1);
+      });
+    }else if(op.kind === "chk" && op.date === day.date){
+      day.checklist = JSON.parse(JSON.stringify(op.checklist));
+    }
   }
-  else{ pill.className = "save-pill show ok"; pill.textContent = "Đã lưu ✓"; pillTimer = setTimeout(()=>{ if(!pending) pill.className = "save-pill"; }, 1200); }
+  return day;
 }
-pill.onclick = ()=>{ flash = null; if(!pending && !document.querySelector(".item-row.failed")) pill.className = "save-pill"; };
-function enqueue(job){
-  pending++; pillUpdate();
-  const p = chain.then(job);
-  chain = p.catch(()=>{});
-  return p.then(r=>{ pending--; flash = null; pillUpdate(); return r; },
-                e=>{ pending--; flash = "⚠ Lưu không được — đã hoàn lại"; pillUpdate(); throw e; });
+
+function onAdded(tmp, real){ const e = tmpReg.get(tmp); if(e) e.ok(real); persistDays(); }
+function onOpFailed(op, msg){
+  console.error("Backend từ chối:", op, msg);
+  if(op.kind === "add"){ const e = tmpReg.get(op.tmp); if(e) e.fail(); }
+  else{ flash = "⚠ Lưu không được: " + msg; setTimeout(()=>{ if(!outbox.ops.length) softRefresh(); }, 300); }
 }
-/* p: object hoặc hàm trả về object (tính lúc tới lượt gửi); null = bỏ qua.
-   onOk(res) chạy NGAY trong lượt gửi, trước lượt kế tiếp (để id thật có sẵn cho các thao tác xếp hàng phía sau). */
-function post(p, onOk){
-  return enqueue(async ()=>{
-    const payload = typeof p === "function" ? p() : p;
-    if(!payload) return { ok:true };
-    const r = await apiPost(payload);
-    if(!r || !r.ok) throw new Error((r && r.error) || "backend không nhận");
-    if(onOk) onOk(r);
-    return r;
-  });
+function scheduleRetry(){
+  clearTimeout(retryTimer);
+  retryTimer = setTimeout(()=>{ retryTimer = null; flushOutbox(); }, retryDelay);
+  retryDelay = Math.min(retryDelay * 2, 60000);
 }
-window.addEventListener("beforeunload", e=>{ if(pending > 0){ e.preventDefault(); e.returnValue = ""; } });
+
+/* Lần gửi lại của 1 mục thêm mới có thể ĐÃ được backend lưu (chỉ mất phản hồi) -> kiểm tra để khỏi nhân đôi. */
+async function findSavedAdd(op){
+  const arr = await fetchRange(op.date, op.date);
+  const day = arr.find(d=> d.date === op.date); if(!day) return null;
+  const taken = Object.values(outbox.idMap);
+  const same = ((day.items || {})[op.type] || []).filter(i=> i.text === op.text && !taken.includes(i.id));
+  return same.length > (op.sameCount || 0) ? same[same.length-1] : null;
+}
+
+async function flushOutbox(){
+  if(flushing) return;
+  flushing = true; clearTimeout(retryTimer); retryTimer = null; pillUpdate();
+  try{
+    while(outbox.ops.length){
+      const op = outbox.ops[0];
+      let payload = null;
+      if(op.kind === "add") payload = { action:"addItem", date:op.date, type:op.type, text:op.text };
+      else if(op.kind === "toggle" || op.kind === "del"){
+        const id = resolveId(op.id);
+        if(id === undefined){ outbox.ops.shift(); saveOutbox(); continue; }      // mục chưa từng lưu được -> bỏ
+        op._rid = id;
+        payload = op.kind === "toggle" ? { action:"toggleItem", id, done:op.done } : { action:"deleteItem", id };
+      }else if(op.kind === "chk") payload = { action:"saveChecklist", date:op.date, checklist:op.checklist };
+      op.tries++; saveOutbox();
+      let res = null;
+      try{
+        if(op.kind === "add" && op.tries > 1){ const hit = await findSavedAdd(op); if(hit) res = { ok:true, item:{ id: hit.id } }; }
+        if(!res) res = await apiPost(payload);
+      }catch(e){ scheduleRetry(); return; }                                      // lỗi mạng: giữ nguyên, thử lại sau
+      outbox.ops.shift();
+      if(!res || !res.ok){ saveOutbox(); onOpFailed(op, (res && res.error) || "backend không nhận"); pillUpdate(); continue; }
+      if(op.kind === "add"){ outbox.idMap[op.tmp] = res.item.id; onAdded(op.tmp, res.item.id); verifyType(op.date, op.type, res.item.id); }
+      if(op.kind === "del") deletedIds.add(String(op._rid));
+      saveOutbox(); flash = null; retryDelay = 3000; pillUpdate();
+    }
+    outbox.idMap = {}; saveOutbox();
+  }finally{ flushing = false; pillUpdate(); }
+}
+
+/* Kiểm tra 1 lần cho mỗi loại: backend có thật sự TRẢ LẠI mục vừa lưu không? (nếu không, dữ liệu sẽ "mất" khi tải lại) */
+const verified = {}, deletedIds = new Set();
+async function verifyType(date, type, id){
+  if(verified[type]) return;
+  verified[type] = "checking";
+  try{
+    const arr = await fetchRange(date, date);
+    const day = arr.find(d=> d.date === date);
+    const ok = !!(day && ((day.items || {})[type] || []).some(i=> String(i.id) === String(id)));
+    const goneByUser = deletedIds.has(String(id)) || outbox.ops.some(o=> o.kind === "del" && String(resolveId(o.id)) === String(id));
+    if(!ok && goneByUser){ delete verified[type]; return; }      // bạn vừa xóa mục này: chưa kết luận được
+    verified[type] = ok;
+    if(!ok){
+      warn = '⚠ Backend đã nhận nhưng KHÔNG trả lại mục loại "' + type + '" — dữ liệu sẽ biến mất khi tải lại. Cần cập nhật Apps Script (gửi mình file code).';
+      console.error("verifyType thất bại:", type, date, id); pillUpdate();
+    }
+  }catch(e){ delete verified[type]; }
+}
+window.addEventListener("online", ()=> flushOutbox());
+document.addEventListener("visibilitychange", ()=>{ if(document.visibilityState === "visible") flushOutbox(); });
 
 /* Bấm vào BẤT KỲ chỗ nào của dòng (1 hay 2 lần) đều đổi đúng 1 lần. */
 function tapToggle(row, cb, apply){
@@ -367,15 +466,13 @@ function renderChecklistCell(day){
     row.appendChild(cb); row.appendChild(el("span",null,c.item));
     tapToggle(row, cb, v=>{
       c.done = v; row.className = "chk-row"+(v?" done":""); persistDays();
-      post(()=>({ action:"saveChecklist", date: day.date, checklist: day.checklist }))
-        .catch(()=>{ c.done = !v; cb.checked = !v; row.className = "chk-row"+(c.done?" done":""); persistDays(); });
+      submit({ kind:"chk", date:day.date, checklist: JSON.parse(JSON.stringify(day.checklist)) });
     });
     td.appendChild(row);
   });
   return td;
 }
 
-let tmpSeq = 0;
 function renderItemRow(day, type, item){
   const row = el("div","item-row"+(item.done?" done":""));
   const cb = el("input"); cb.type="checkbox"; cb.checked=!!item.done;
@@ -383,39 +480,41 @@ function renderItemRow(day, type, item){
   const del = el("span","del","✕");
   row.appendChild(cb); row.appendChild(txt); row.appendChild(del);
   const paint = ()=>{ row.classList.toggle("done", !!item.done); cb.checked = !!item.done; };
-  const isTmp = ()=> String(item.id).indexOf("tmp-") === 0;
 
   tapToggle(row, cb, v=>{
     item.done = v; paint(); persistDays();
-    post(()=> isTmp() ? null : { action:"toggleItem", id:item.id, done:item.done })
-      .catch(()=>{ item.done = !v; paint(); persistDays(); });
+    submit({ kind:"toggle", id:item.id, done:v, date:day.date, type });
   });
 
   del.onclick = e=>{
     e.stopPropagation();
-    const parent = row.parentNode, next = row.nextSibling;
     row.remove();
     day.items[type] = (day.items[type]||[]).filter(i=>i!==item); persistDays();
-    post(()=> isTmp() ? null : { action:"deleteItem", id:item.id })
-      .catch(()=>{                                        // xóa không được: đưa dòng trở lại
-        (day.items[type] = day.items[type]||[]).push(item);
-        if(parent) parent.insertBefore(row, next && next.parentNode === parent ? next : null);
-        persistDays();
-      });
+    submit({ kind:"del", id:item.id, date:day.date, type });
   };
 
-  const startSave = ()=>{                                 // mục mới: hiện ngay, lưu nền
-    row.classList.remove("failed"); row.classList.add("saving");
-    const old = row.querySelector(".retry"); if(old) old.remove();
-    post({ action:"addItem", date:day.date, type, text:item.text }, res=>{ item.id = res.item.id; delete item._failed; })
-    .then(()=>{ row.classList.remove("saving"); persistDays(); })
-    .catch(()=>{
-      item._failed = true; row.classList.remove("saving"); row.classList.add("failed");
-      const r = el("span","retry","⟳ lưu lại"); r.onclick = e=>{ e.stopPropagation(); startSave(); };
-      row.insertBefore(r, del); pillUpdate();
+  if(String(item.id).indexOf("tmp-") === 0){            // mục mới, chưa có id thật từ backend
+    const tmp = item.id;
+    row.classList.add("saving");
+    tmpReg.set(tmp, {
+      item, row,
+      ok: real=>{ item.id = real; delete item._failed; row.classList.remove("saving","failed");
+                  const r = row.querySelector(".retry"); if(r) r.remove(); tmpReg.delete(tmp); },
+      fail: ()=>{
+        item._failed = true; row.classList.remove("saving"); row.classList.add("failed");
+        if(!row.querySelector(".retry")){
+          const r = el("span","retry","⟳ lưu lại");
+          r.onclick = e=>{
+            e.stopPropagation(); r.remove(); delete item._failed;
+            row.classList.remove("failed"); row.classList.add("saving");
+            submit({ kind:"add", date:day.date, type, text:item.text, tmp, sameCount:0 });
+          };
+          row.insertBefore(r, del);
+        }
+        pillUpdate();
+      }
     });
-  };
-  if(item._new){ delete item._new; startSave(); }
+  }
   return row;
 }
 
@@ -434,9 +533,11 @@ function renderItemsCell(day, type){
     if(!text) return;
     input.value = ""; input.focus();                      // gõ tiếp được ngay
     if(!day.items[type]) day.items[type] = [];
-    const item = { id:"tmp-"+(++tmpSeq), text, done:false, _new:true };
+    const sameCount = day.items[type].filter(i=> i.text === text).length;
+    const item = { id: newTmpId(), text, done:false };
     day.items[type].push(item);
-    list.appendChild(renderItemRow(day, type, item));     // hiện ngay, backend lưu nền
+    list.appendChild(renderItemRow(day, type, item));     // hiện ngay
+    submit({ kind:"add", date:day.date, type, text, tmp:item.id, sameCount });   // ghi vào máy rồi gửi nền
   };
   btn.onclick = doAdd;
   input.onkeydown = e=>{ if(e.key==="Enter") doAdd(); };
@@ -559,7 +660,8 @@ document.addEventListener("visibilitychange", ()=>{ if(document.visibilityState 
 function mergeFresh(arr, dates, retry){
   let missing = false;
   withAnchor(()=>{
-    arr.forEach(fresh=>{
+    arr.forEach(freshRaw=>{
+      const fresh = applyOutbox(freshRaw);                // phủ thao tác chưa gửi xong lên dữ liệu mới
       const ds = fresh.date, tr = state.rows.get(ds); if(!tr) return;
       const old = state.days.get(ds);
       const sig = d=> JSON.stringify(d, (k,v)=> (k && k[0]==="_") ? undefined : v);
@@ -663,7 +765,7 @@ async function loadInitial(skipCache){
   if(!skipCache){
     loadCtkmFromCache();
     const c = lsGet(LS_DAYS_CACHE);
-    if(c && c.url === apiUrl() && c.days) dates.forEach(d=>{ if(c.days[d]){ state.days.set(d, c.days[d]); hadCache = true; } });
+    if(c && c.url === apiUrl() && c.days) dates.forEach(d=>{ if(c.days[d]){ state.days.set(d, applyOutbox(c.days[d])); hadCache = true; } });
   }
   dates.forEach(d=>{
     const day = state.days.get(d);
@@ -698,17 +800,21 @@ async function loadInitial(skipCache){
   if(gen === state.gen && state.first) checkEdges();
 }
 
-function resetAll(){ loadInitial(true); }
+function resetAll(){
+  const o = lsGet(LS_OUTBOX);
+  if(o && o.url !== apiUrl()){ outbox = { ops:[], idMap:{} }; saveOutbox(); }     // đổi backend: bỏ thao tác của backend cũ
+  loadInitial(true);
+}
 
 /* Quay lại trang sau một lúc: qua ngày mới thì dựng lại quanh hôm nay, không thì làm mới nhẹ ở nền. */
 async function softRefresh(){
-  if(pending > 0 || state.loading.up || state.loading.down || !state.first) return;
+  if(outbox.ops.length > 0 || flushing || state.loading.up || state.loading.down || !state.first) return;
   const gen = state.gen, t = todayStr();
   if(t !== state.loadedToday){ loadInitial(); return; }
   const from = addDaysStr(t,-INIT_BEFORE), to = addDaysStr(t,INIT_AFTER);
   try{
     const arr = await fetchRange(from, to);
-    if(gen !== state.gen || pending > 0) return;
+    if(gen !== state.gen || outbox.ops.length > 0) return;
     mergeFresh(arr, listDates(from,to).filter(d=>state.rows.has(d)));
     state.lastRefresh = Date.now();
     loadCtkmIndex().then(ok=>{ if(ok && gen === state.gen) refreshCtkmCells(); });
@@ -783,6 +889,7 @@ $("#configSaveBtn").onclick = async ()=>{
 
 /* ============ khởi động ============ */
 loadInitial();
+flushOutbox();                                  // gửi nốt các thao tác còn tồn từ lần mở trước
 
 })();
 </script>
