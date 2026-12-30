@@ -76,7 +76,7 @@ label.field{font-size:13px;color:var(--ink2);display:flex;gap:8px;align-items:ce
 .chip.on i{opacity:1;box-shadow:0 0 0 2px rgba(255,255,255,.35)}
 .chip.ghost{border-style:dashed;color:var(--ink2);background:transparent}
 .chart{position:relative}
-.h240{height:250px}.h320{height:330px}
+.h200{height:200px}.h240{height:250px}.h320{height:330px}
 .tablewrap{max-height:460px;overflow:auto;border:1px solid var(--rule);border-radius:10px;margin-top:14px;background:#fff}
 table{width:100%;border-collapse:collapse;font-size:13px}
 th,td{padding:9px 12px;border-bottom:1px solid #edf3f7;text-align:right;white-space:nowrap}
@@ -248,7 +248,7 @@ function parseCustomerMatrix(matrix, srcName){
     const name = String(cell(r,'name') ?? '').trim().replace(/\s+/g,' ');
     const phone = normPhone(cell(r,'phone'));
     const le = isLe(name, phone);
-    const rec = {key, dt, le, src:srcName, amount: parseAmount(cell(r,'amount')), pkey: le ? '' : (phone || 'n:' + strip(name))};
+    const rec = {key, dt, le, src:srcName, name, amount: parseAmount(cell(r,'amount')), pkey: le ? '' : (phone || 'n:' + strip(name))};
     local.set(key, rec);
     out.push(rec);
   }
@@ -317,7 +317,7 @@ function buildCustomerCycles(records){
       C = {key:c.key, cy:c.cy, cm:c.cm, startDn:c.startDn, endDn:c.endDn,
            days: Array.from({length:32}, () => ({named:new Set(), le:0, slips:0, sum:0})),
            named:new Set(), le:0, slips:0, sum:0, leSum:0,
-           orderMap:new Map(), custDays:new Map(),
+           orderMap:new Map(), custDays:new Map(), custInfo:new Map(),
            minDn:Infinity, maxDn:-Infinity};
       cycles.set(c.key, C);
     }
@@ -335,6 +335,11 @@ function buildCustomerCycles(records){
       C.orderMap.set(ok, (C.orderMap.get(ok) || 0) + r.amount);
       if (!C.custDays.has(r.pkey)) C.custDays.set(r.pkey, new Set());
       C.custDays.get(r.pkey).add(k);
+      // thông tin khách để xếp hạng
+      let info = C.custInfo.get(r.pkey);
+      if (!info){ info = {name:'', slips:0, sum:0}; C.custInfo.set(r.pkey, info); }
+      info.slips++; info.sum += r.amount;
+      if (r.name) info.name = r.name;
     }
     C.minDn = Math.min(C.minDn, dn); C.maxDn = Math.max(C.maxDn, dn);
   }
@@ -358,6 +363,12 @@ function customerStats(C){
   }
   let repeat = 0;
   for (const set of C.custDays.values()) if (set.size >= 2) repeat++;
+  // Khách xếp theo số lần mua trong tháng, rồi tổng chi tiêu
+  const people = [...C.custInfo.entries()].map(([pkey, info]) => {
+    const days = [...(C.custDays.get(pkey) || [])].sort((a,b) => a-b);
+    return {pkey, name:info.name, n:days.length, slips:info.slips, sum:info.sum,
+            first:days[0], last:days[days.length-1], avg: days.length ? info.sum/days.length : 0};
+  }).sort((a,b) => b.n - a.n || b.sum - a.sum || a.name.localeCompare(b.name, 'vi'));
   return {
     key:C.key, cy:C.cy, cm:C.cm, label:`Tháng ${C.cm}/${C.cy}`,
     startDn:C.startDn, endDn:C.endDn, len:C.endDn - C.startDn + 1,
@@ -367,7 +378,8 @@ function customerStats(C){
     aovLe: C.le ? C.leSum / C.le : 0,
     lePct: C.slips ? C.le / C.slips : 0,
     repeatPct: C.named.size ? repeat / C.named.size : 0,
-    bk: orders ? b.map(x => x / orders) : [0,0,0]
+    bk: orders ? b.map(x => x / orders) : [0,0,0],
+    people
   };
 }
 
@@ -630,6 +642,25 @@ function panelHTML(p){
     </div>
     <div class="tablewrap"><table id="sales-cats"></table></div>
   </section>` : '';
+  const rankCard = isSales ? '' : `
+  <section class="card">
+    <div class="head">
+      <div class="row between">
+        <h2>Khách quay lại nhiều nhất</h2>
+        <div class="row">
+          <label class="field">Tháng <select id="rank-month"></select></label>
+          <label class="field">Hiện <select id="rank-top">
+            <option value="20">20 khách</option><option value="50">50 khách</option>
+            <option value="100">100 khách</option><option value="all">Tất cả</option>
+          </select></label>
+          <button id="rank-csv">Xuất CSV</button>
+        </div>
+      </div>
+      <p class="note" id="rank-note"></p>
+    </div>
+    <div class="chart h200"><canvas id="customers-dist"></canvas></div>
+    <div class="tablewrap"><table id="rank-table"></table></div>
+  </section>`;
   const valueCard = isSales ? '' : `
   <section class="card">
     <div class="head">
@@ -670,7 +701,7 @@ function panelHTML(p){
     </div>
     <div class="chart h320"><canvas id="${p}-line"></canvas></div>
     <div class="tablewrap"><table id="${p}-daily"></table></div>
-  </section>${catsCard}${valueCard}`;
+  </section>${catsCard}${valueCard}${rankCard}`;
 }
 $('panel-sales').innerHTML = panelHTML('sales');
 $('panel-customers').innerHTML = panelHTML('customers');
@@ -769,12 +800,66 @@ function renderValue(){
   });
 }
 
+const esc = v => String(v ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+
+function renderRank(){
+  if (!$('rank-table')) return;
+  const S = store.cust, mSel = $('rank-month'), tSel = $('rank-top');
+  if (!S.length){
+    mSel.innerHTML = ''; $('rank-table').innerHTML = '';
+    $('rank-note').textContent = 'Chưa có dữ liệu phiếu xuất.';
+    mkChart('customers-dist', null); store.rankRows = null;
+    return;
+  }
+  const prev = mSel.value;
+  mSel.innerHTML = S.map(s => `<option value="${s.key}">${s.label}${s.partial ? ' (chưa đủ)' : ''}</option>`).join('');
+  mSel.value = S.some(s => s.key === prev) ? prev : S[S.length-1].key;
+  const M = S.find(s => s.key === mSel.value);
+  const people = M.people, total = people.length;
+  const repeat = people.filter(x => x.n >= 2).length;
+  $('rank-note').textContent = `${fmt(total)} khách có số điện thoại trong ${M.label}, trong đó ${fmt(repeat)} khách quay lại (${total ? pct(repeat/total) : '0%'}). Xếp theo số lần mua trong tháng, rồi đến tổng chi tiêu.` +
+    (M.partial ? ' Tháng chưa đủ chu kỳ nên số lần mua còn thấp.' : '');
+
+  const dist = [0,0,0,0];
+  people.forEach(x => dist[Math.min(x.n, 4) - 1]++);
+  mkChart('customers-dist', {
+    type:'bar',
+    data:{labels:['1 lần','2 lần','3 lần','4 lần trở lên'],
+          datasets:[{label:'Số khách', data:dist, backgroundColor:['#c9e9f8','#66CCFF','#3FB4F0','#0C3B57'], borderRadius:4}]},
+    options:chartOpts({plugins:{legend:{display:false}}, scales:{y:{beginAtZero:true, ticks:{precision:0}}}})
+  });
+
+  store.rankRows = {M, people};
+  const rows = tSel.value === 'all' ? people : people.slice(0, +tSel.value);
+  $('rank-table').innerHTML = '<thead><tr><th>Hạng</th><th style="text-align:left">Khách</th><th>SĐT</th><th>Số lần mua</th><th>Số phiếu</th><th>Tổng chi tiêu (đ)</th><th>TB / lần (đ)</th><th>Mua đầu – cuối</th></tr></thead><tbody>' +
+    rows.map((x,i) => `<tr><td>${i+1}</td><td style="text-align:left">${x.name ? esc(x.name) : '<span class="dim">(không tên)</span>'}</td>
+      <td>${x.pkey.startsWith('n:') ? '—' : esc(x.pkey)}</td><td><b>${x.n}</b></td><td>${x.slips}</td>
+      <td>${fmt(x.sum)}</td><td>${fmt(x.avg)}</td><td>${ddmm(M.startDn + x.first - 1)} – ${ddmm(M.startDn + x.last - 1)}</td></tr>`).join('') +
+    '</tbody>';
+}
+
+function exportRank(){
+  const R = store.rankRows;
+  if (!R) return;
+  const esc2 = v => `"${String(v ?? '').replace(/"/g,'""')}"`;
+  const lines = [['Hạng','Khách','SĐT','Số lần mua','Số phiếu','Tổng chi tiêu (đ)','TB / lần (đ)','Mua đầu','Mua cuối']
+    .map(esc2).join(',')];
+  R.people.forEach((x,i) => lines.push([i+1, x.name, x.pkey.startsWith('n:') ? '' : x.pkey, x.n, x.slips, Math.round(x.sum), Math.round(x.avg),
+    fmtDn(R.M.startDn + x.first - 1), fmtDn(R.M.startDn + x.last - 1)].map(esc2).join(',')));
+  const blob = new Blob(['\ufeff' + lines.join('\r\n')], {type:'text/csv;charset=utf-8'});
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `khach-quay-lai-${R.M.key}.csv`;
+  a.click();
+  URL.revokeObjectURL(a.href);
+}
+
 function renderPanel(p){
   const S = statsOf(p);
   const isSales = p === 'sales';
   $(p+'-cum').checked = store.cum[p];
   renderKpis(p);
-  if (p === 'customers') renderValue();
+  if (p === 'customers'){ renderValue(); renderRank(); }
 
   if (!S.length){
     $(p+'-note').textContent = isSales
@@ -1000,6 +1085,12 @@ document.querySelectorAll('nav.tabs button').forEach(btn => btn.addEventListener
   $('panel-customers').hidden = t !== 'customers';
 }));
 
+document.addEventListener('change', e => {
+  if (e.target.id === 'rank-month' || e.target.id === 'rank-top') renderRank();
+});
+document.addEventListener('click', e => {
+  if (e.target.id === 'rank-csv') exportRank();
+});
 rebuild();
 // Xin quyền lưu bền để trình duyệt không tự xóa dữ liệu khi thiếu bộ nhớ (không bắt buộc)
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
