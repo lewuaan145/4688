@@ -103,6 +103,25 @@ tr.total td{font-weight:700;border-top:2px solid var(--navy);background:#fff}
 /* Chân trang */
 .foot{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;color:var(--ink2);font-size:12px;padding:0 0 32px}
 .foot b{color:var(--navy)}
+.in{font:inherit;font-size:13px;padding:6px 8px;border:1px solid var(--rule);border-radius:6px;width:100%;background:#fff;color:var(--ink);min-width:0}
+.in:focus{outline:2px solid rgba(102,204,255,.7);border-color:var(--sky-deep)}
+.in.num{text-align:right;width:118px}
+.in.sm{width:84px;text-align:right}
+.in.txt{min-width:110px}
+.dayrow td{background:#f5fbff;font-weight:600;border-top:2px solid var(--rule)}
+tr.today td{background:#B9E6FF;color:var(--navy)}
+tr.today td:first-child{box-shadow:inset 6px 0 0 var(--navy)}
+tr.today.dayrow td{background:#66CCFF;color:var(--navy);font-weight:700}
+tr.today .in{background:#fff;border-color:#8fd8ff}
+.tag.now{background:var(--navy);color:#fff;margin-left:6px}
+.st{display:inline-block;font-size:12px;padding:2px 9px;border-radius:999px;font-weight:600}
+.st.ok{background:#dff6ec;color:#0f6b52}
+.st.no{background:#fde4e0;color:#a8321f}
+.st.wait{background:#fff1cc;color:#7a5200}
+.st.none{color:var(--mute)}
+.setrow{display:flex;gap:18px;flex-wrap:wrap;align-items:flex-end}
+.setrow label{display:grid;gap:6px;font-size:12px;color:var(--ink2)}
+.setrow .in{width:160px}
 @media (max-width:640px){
   .wrap{padding:0 14px}
   h1{font-size:24px}
@@ -127,7 +146,8 @@ tr.total td{font-weight:700;border-top:2px solid var(--navy);background:#fff}
       </div>
     </div>
     <nav class="tabs" role="tablist">
-      <button role="tab" data-tab="sales" aria-selected="true">Doanh số</button>
+      <button role="tab" data-tab="diary" aria-selected="true">Nhật ký &amp; chỉ tiêu</button>
+      <button role="tab" data-tab="sales" aria-selected="false">Doanh số</button>
       <button role="tab" data-tab="customers" aria-selected="false">Đếm khách</button>
     </nav>
   </div>
@@ -147,8 +167,9 @@ tr.total td{font-weight:700;border-top:2px solid var(--navy);background:#fff}
     <div id="saveStatus" class="note" style="margin-top:10px"></div>
   </section>
 
-  <div id="panel-sales" class="panel"></div>
+  <div id="panel-sales" class="panel" hidden></div>
   <div id="panel-customers" class="panel" hidden></div>
+  <div id="panel-diary" class="panel"></div>
 </main>
 <footer class="foot">
   <span>Dữ liệu chỉ xử lý trên trình duyệt của bạn, không gửi đi đâu.</span>
@@ -534,6 +555,8 @@ async function loadSaved(){
     sales.forEach(r => store.recsSales.set(r.key, r));
     cust.forEach(r => store.recsCust.set(r.key, r));
     if (f){ store.files = f.files || []; store.savedAt = f.savedAt; }
+    const dy = await dbGet('diary');
+    if (dy) store.diary = {rows: dy.rows || {}, kpi: dy.kpi || {}, ca1: dy.ca1 ?? 40};
     return sales.length + cust.length > 0;
   }catch(e){
     setStatus('Không đọc được dữ liệu đã lưu trên trình duyệt này.', true);
@@ -545,7 +568,8 @@ const store = {
   recsSales:new Map(), recsCust:new Map(), files:[],
   storeId:'', sales:[], cust:[], storeList:[],
   charts:{}, sel:{sales:new Set(), customers:new Set()}, known:{sales:new Set(), customers:new Set()},
-  cum:{sales:false, customers:false}, last:{sales:null, customers:null}
+  cum:{sales:false, customers:false}, last:{sales:null, customers:null},
+  diary:{rows:{}, kpi:{}, ca1:40}
 };
 
 function mkChart(id, cfg){
@@ -735,6 +759,7 @@ function renderAll(){
   }
   renderPanel('sales');
   renderPanel('customers');
+  renderDiary();
 }
 
 function renderKpis(p){
@@ -1045,6 +1070,216 @@ function exportCsv(p){
   URL.revokeObjectURL(a.href);
 }
 
+// ===== Nhật ký & chỉ tiêu =====
+const todayParts = () => { const t = new Date(); return {y:t.getFullYear(), m:t.getMonth()+1, d:t.getDate()}; };
+const cycleFromKey = key => {
+  const [cy, cm] = key.split('-').map(Number);
+  const startDn = dayNum({y: cm === 1 ? cy-1 : cy, m: cm === 1 ? 12 : cm-1, d:20});
+  const endDn = dayNum({y:cy, m:cm, d:19});
+  return {key, cy, cm, startDn, endDn, len: endDn - startDn + 1, label:`Tháng ${cm}/${cy}`};
+};
+const ddmmDn = dn => ddmm(dn);
+const ymdOf = dn => { const {y,m,d} = fromDayNum(dn); return `${y}-${pad(m)}-${pad(d)}`; };
+
+// Chỉ tiêu ngày theo cách đã dồn: (KPI − doanh số các ngày trước) ÷ số ngày còn lại (tính cả ngày đó)
+function diaryPlan(C, kpi, ca1Pct, rows){
+  const days = []; let cum = 0;
+  for (let k = 1; k <= C.len; k++){
+    const dn = C.startDn + k - 1, d = ymdOf(dn);
+    const r1 = rows[d+'|1'] || {}, r2 = rows[d+'|2'] || {};
+    const a1 = r1.rev ?? null, a2 = r2.rev ?? null;
+    const entered = a1 != null || a2 != null;
+    const remDays = C.len - k + 1;
+    const remTarget = kpi != null ? Math.max(0, kpi - cum) : null;
+    const dayT = kpi != null ? remTarget / remDays : null;
+    const actual = entered ? (a1 || 0) + (a2 || 0) : null;
+    days.push({k, dn, d, dayT, t1: dayT == null ? null : dayT*ca1Pct, t2: dayT == null ? null : dayT*(1-ca1Pct),
+               a1, a2, actual, entered, remTarget, remDays,
+               pp: (r1.pp ?? null) == null && (r2.pp ?? null) == null ? null : (r1.pp||0) + (r2.pp||0),
+               pm: (r1.pm ?? null) == null && (r2.pm ?? null) == null ? null : (r1.pm||0) + (r2.pm||0)});
+    if (entered) cum += actual;
+  }
+  const enteredDays = days.filter(x => x.entered);
+  const lastK = enteredDays.length ? enteredDays[enteredDays.length-1].k : 0;
+  const last7 = enteredDays.slice(-7);
+  const avg7 = last7.length ? last7.reduce((a,x) => a + x.actual, 0) / last7.length : null;
+  const futureDays = days.filter(x => x.k > lastK).length;
+  const proj = avg7 == null ? null : cum + avg7 * futureDays;
+  return {days, cum, avg7, proj, lastK};
+}
+
+function diaryShell(){
+  return `
+  <section class="card">
+    <div class="head">
+      <h2>Thiết lập tháng</h2>
+      <p class="note">Chu kỳ tháng chạy từ ngày 20 đến hết ngày 19. Chỉ tiêu ngày được tính lại mỗi ngày: doanh số còn thiếu chia đều cho các ngày còn lại. Ngày nào không đạt sẽ được cộng vào các ngày sau.</p>
+    </div>
+    <div class="setrow">
+      <label>Chu kỳ <select id="diary-cycle" class="in"></select></label>
+      <label>KPI doanh số tháng (đ) <input id="diary-kpi" class="in num" type="number" inputmode="numeric" placeholder="Ví dụ 900000000"></label>
+      <label>Ca 1 chiếm (%) <input id="diary-ca1" class="in sm" type="number" min="0" max="100" inputmode="numeric"></label>
+      <span class="note">Ca 2 = 100% − Ca 1</span>
+    </div>
+  </section>
+  <div class="kpis" id="diary-cards"></div>
+  <section class="card">
+    <div class="head">
+      <div class="row between">
+        <h2>Nhật ký ngày</h2>
+        <div class="row"><button id="diary-copy">Sao chép báo cáo hôm nay</button></div>
+      </div>
+      <p class="note">Nhập doanh thu (trừ thẻ) và số liệu từng ca. Nhập xong bấm ra ngoài ô để lưu. Trạng thái đạt/không đạt tính theo chỉ tiêu ngày đã dồn.</p>
+      <p class="note" id="diary-msg"></p>
+    </div>
+    <div class="tablewrap" style="max-height:620px"><table id="diary-table"></table></div>
+  </section>`;
+}
+$('panel-diary').innerHTML = diaryShell();
+
+function diarySave(){
+  dbPut('diary', {rows:store.diary.rows, kpi:store.diary.kpi, ca1:store.diary.ca1}).catch(() => {
+    $('diary-msg').textContent = 'Không lưu được nhật ký trên trình duyệt này (có thể đang ở chế độ riêng tư).';
+    $('diary-msg').style.color = 'var(--bad)';
+  });
+}
+
+function renderDiary(){
+  const tbl = $('diary-table');
+  if (!tbl) return;
+  const D = store.diary;
+  const now = todayParts(), cur = cycleFromKey(cycleKeyOf(now));
+  const keys = new Set([cur.key, ...store.sales.map(x => x.key), ...store.cust.map(x => x.key), ...Object.keys(D.kpi)]);
+  const sel = $('diary-cycle');
+  const prev = sel.value;
+  sel.innerHTML = [...keys].sort().map(k => { const c = cycleFromKey(k);
+    return `<option value="${k}">${c.label} (${ddmm(c.startDn)} – ${ddmm(c.endDn)})</option>`; }).join('');
+  sel.value = keys.has(prev) ? prev : cur.key;
+  const C = cycleFromKey(sel.value);
+  const kpi = D.kpi[C.key] ?? null;
+  if (document.activeElement !== $('diary-kpi')) $('diary-kpi').value = kpi ?? '';
+  if (document.activeElement !== $('diary-ca1')) $('diary-ca1').value = D.ca1;
+  const ca1Pct = D.ca1 / 100;
+  const plan = diaryPlan(C, kpi, ca1Pct, D.rows);
+  const todayDn = dayNum(now), tk = todayDn - C.startDn + 1;
+  const todayIdx = tk >= 1 && tk <= C.len ? tk : null;
+
+  // Thẻ chỉ số
+  const cards = $('diary-cards');
+  if (kpi == null){
+    cards.innerHTML = '<div class="kpi lead" style="grid-column:1/-1"><div class="l">Chưa đặt KPI tháng</div><div class="v" style="font-size:18px">Nhập KPI doanh số ở trên để xem chỉ tiêu ngày</div></div>';
+  } else {
+    const td = todayIdx ? plan.days[todayIdx-1] : (tk < 1 ? plan.days[0] : null);
+    const remDays = todayIdx ? C.len - todayIdx + 1 : (tk < 1 ? C.len : 0);
+    const remaining = Math.max(0, kpi - plan.cum);
+    const pctDone = kpi ? plan.cum / kpi : 0;
+    const dayTxt = td && td.dayT != null ? fmt(td.dayT) + ' đ' : (tk > C.len ? 'Đã hết chu kỳ' : '—');
+    cards.innerHTML = [
+      {lead:true, l:'Chỉ tiêu hôm nay', v:dayTxt, d: td && td.dayT != null ? `Ca 1: ${fmt(td.t1)} · Ca 2: ${fmt(td.t2)}` : ''},
+      {l:'Doanh số đến hiện tại', v:fmt(plan.cum)+' đ', d:`${pct(pctDone)} KPI · ${plan.lastK ? 'đến ' + ddmm(C.startDn + plan.lastK - 1) : 'chưa có số liệu'}`},
+      {l:'Còn cần bán', v:fmt(remaining)+' đ', d: remDays ? `${remDays} ngày còn lại · ${fmt(remaining/remDays)} đ/ngày` : 'Hết chu kỳ'},
+      {l:'Dự kiến cuối kỳ', v: plan.proj == null ? '—' : fmt(plan.proj)+' đ', d: plan.avg7 == null ? 'Cần ít nhất một ngày có số' : `Nhịp bình quân ${fmt(plan.avg7)} đ/ngày (${Math.min(7, plan.days.filter(x=>x.entered).length)} ngày gần nhất)`}
+    ].map(c => `<div class="kpi ${c.lead?'lead':''}"><div class="l">${c.l}</div><div class="v">${c.v}</div><div class="d">${c.d}</div></div>`).join('');
+  }
+
+  // Bảng nhật ký
+  const row = (d, ca, r) => {
+    const tgt = ca === 1 ? (plan.days[d.k-1].t1) : (plan.days[d.k-1].t2);
+    const act = ca === 1 ? d.a1 : d.a2;
+    const diff = act != null && tgt != null ? act - tgt : null;
+    const dc = diff == null ? '' : (diff >= 0 ? 'pos' : 'neg');
+    return `<tr class="${d.dn === todayDn ? 'today' : ''}">
+      <td>${ca === 1 ? ddmm(d.dn) + ' · ' + DOW(d.dn) + (d.dn === todayDn ? '<span class="tag now">Hôm nay</span>' : '') : ''}</td>
+      <td>Ca ${ca}</td>
+      <td><input class="in txt" type="text" data-d="${d.d}" data-ca="${ca}" data-f="staff" value="${esc(r.staff ?? '')}"></td>
+      <td><input class="in num" type="number" inputmode="numeric" data-d="${d.d}" data-ca="${ca}" data-f="rev" value="${r.rev ?? ''}"></td>
+      <td><input class="in sm" type="number" inputmode="numeric" data-d="${d.d}" data-ca="${ca}" data-f="pp" value="${r.pp ?? ''}"></td>
+      <td><input class="in sm" type="number" inputmode="numeric" data-d="${d.d}" data-ca="${ca}" data-f="pm" value="${r.pm ?? ''}"></td>
+      <td><input class="in txt" type="text" data-d="${d.d}" data-ca="${ca}" data-f="note" value="${esc(r.note ?? '')}"></td>
+      <td class="dim">${tgt == null ? '—' : fmt(tgt)}</td>
+      <td class="${dc}">${diff == null ? '' : (diff > 0 ? '+' : '') + fmt(diff)}</td>
+      <td></td>
+    </tr>`;
+  };
+  let body = '';
+  for (const d of plan.days){
+    const r1 = D.rows[d.d+'|1'] || {}, r2 = D.rows[d.d+'|2'] || {};
+    body += row(d, 1, r1) + row(d, 2, r2);
+    const isPast = d.dn < todayDn;
+    let st;
+    if (!d.entered) st = isPast ? '<span class="st no">Chưa nhập</span>' : '<span class="st none">—</span>';
+    else if (d.dayT == null) st = '<span class="st none">—</span>';
+    else st = d.actual >= d.dayT ? '<span class="st ok">Đạt</span>' : '<span class="st no">Không đạt</span>';
+    const dd = d.actual == null || d.dayT == null ? '' : (d.actual - d.dayT);
+    body += `<tr class="dayrow${d.dn === todayDn ? ' today' : ''}">
+      <td>${ddmm(d.dn)} · tổng ngày</td><td></td><td></td>
+      <td>${d.actual == null ? '—' : fmt(d.actual)}</td>
+      <td>${d.pp == null ? '' : fmt(d.pp)}</td><td>${d.pm == null ? '' : fmt(d.pm)}</td>
+      <td></td>
+      <td>${d.dayT == null ? '—' : fmt(d.dayT)}</td>
+      <td class="${dd === '' ? '' : (dd >= 0 ? 'pos' : 'neg')}">${dd === '' ? '' : (dd > 0 ? '+' : '') + fmt(dd)}</td>
+      <td>${st}</td></tr>`;
+  }
+  const sumPP = plan.days.reduce((a,x) => a + (x.pp || 0), 0), sumPM = plan.days.reduce((a,x) => a + (x.pm || 0), 0);
+  tbl.innerHTML = `<thead><tr><th>Ngày</th><th>Ca</th><th>Nhân viên</th><th>Doanh thu (trừ thẻ)</th><th>PINKPLUS</th><th>PINKMOM</th><th>Ghi chú</th><th>Chỉ tiêu</th><th>Chênh lệch</th><th>Trạng thái</th></tr></thead>
+    <tbody>${body}</tbody>
+    <tfoot><tr class="total"><td>Tổng chu kỳ</td><td></td><td></td><td>${fmt(plan.cum)}</td><td>${fmt(sumPP)}</td><td>${fmt(sumPM)}</td><td></td><td>${kpi == null ? '—' : fmt(kpi)}</td><td>${kpi == null ? '' : fmt(plan.cum - kpi)}</td><td></td></tr></tfoot>`;
+
+  store.diaryPlan = {C, plan, td: todayIdx ? plan.days[todayIdx-1] : null, now};
+}
+
+function cycleKeyOf(p){ return cycleOf(p).key; }
+function DOW(dn){ return ['CN','T2','T3','T4','T5','T6','T7'][((dn + 4) % 7 + 7) % 7]; }
+
+function diaryReport(){
+  const P = store.diaryPlan;
+  if (!P || !P.td) return 'Hôm nay chưa thuộc chu kỳ đang chọn.';
+  const {C, plan, td, now} = P;
+  const kpi = store.diary.kpi[C.key];
+  const dateTxt = `${pad(now.d)}/${pad(now.m)}/${now.y}`;
+  const a = td.entered ? `${fmt(td.actual)} đ (Ca 1: ${fmt(td.a1 || 0)}, Ca 2: ${fmt(td.a2 || 0)})` : 'chưa nhập';
+  const t = td.dayT == null ? '—' : `${fmt(td.dayT)} đ (Ca 1: ${fmt(td.t1)}, Ca 2: ${fmt(td.t2)})`;
+  const lines = [
+    `Báo cáo ngày ${dateTxt} · ${C.label}`,
+    `Doanh số hôm nay: ${a}`,
+    `Chỉ tiêu hôm nay: ${t}`,
+    `Lũy kế tháng: ${fmt(plan.cum)} đ${kpi ? ` / ${fmt(kpi)} đ (${pct(plan.cum/kpi)})` : ''}`
+  ];
+  if (kpi != null) lines.push(`Còn cần: ${fmt(Math.max(0, kpi - plan.cum))} đ trong ${td.remDays} ngày (kể cả hôm nay)`);
+  return lines.join('\n');
+}
+
+// Sự kiện nhật ký
+document.addEventListener('change', e => {
+  const t = e.target;
+  if (t.dataset && t.dataset.d){
+    const key = t.dataset.d + '|' + t.dataset.ca;
+    const row = {...(store.diary.rows[key] || {})};
+    const f = t.dataset.f;
+    row[f] = (f === 'rev' || f === 'pp' || f === 'pm') ? (t.value === '' ? null : Number(t.value)) : t.value;
+    store.diary.rows[key] = row;
+    diarySave(); renderDiary();
+  } else if (t.id === 'diary-cycle'){
+    renderDiary();
+  } else if (t.id === 'diary-kpi'){
+    const ck = $('diary-cycle').value;
+    if (t.value === '') delete store.diary.kpi[ck]; else store.diary.kpi[ck] = Number(t.value);
+    diarySave(); renderDiary();
+  } else if (t.id === 'diary-ca1'){
+    const v = Math.min(100, Math.max(0, Number(t.value) || 0));
+    store.diary.ca1 = v; diarySave(); renderDiary();
+  }
+});
+document.addEventListener('click', e => {
+  if (e.target.id === 'diary-copy'){
+    const btn = e.target;
+    const text = diaryReport();
+    const done = () => { btn.textContent = 'Đã sao chép'; setTimeout(() => btn.textContent = 'Sao chép báo cáo hôm nay', 1500); };
+    if (navigator.clipboard) navigator.clipboard.writeText(text).then(done, () => { prompt('Sao chép thủ công:', text); });
+    else prompt('Sao chép thủ công:', text);
+  }
+});
+
 // ----- Sự kiện -----
 const drop = $('drop');
 drop.addEventListener('click', () => $('fileInput').click());
@@ -1092,8 +1327,7 @@ for (const p of ['sales','customers']){
 document.querySelectorAll('nav.tabs button').forEach(btn => btn.addEventListener('click', () => {
   const t = btn.dataset.tab;
   document.querySelectorAll('nav.tabs button').forEach(b => b.setAttribute('aria-selected', b.dataset.tab === t));
-  $('panel-sales').hidden = t !== 'sales';
-  $('panel-customers').hidden = t !== 'customers';
+  for (const id of ['sales','customers','diary']) $('panel-'+id).hidden = t !== id;
 }));
 
 document.addEventListener('change', e => {
@@ -1106,10 +1340,8 @@ rebuild();
 // Xin quyền lưu bền để trình duyệt không tự xóa dữ liệu khi thiếu bộ nhớ (không bắt buộc)
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
 loadSaved().then(has => {
-  if (has){
-    rebuild();
-    setStatus(`Đã nạp dữ liệu lưu từ lần trước (lưu lúc ${fmtTime(store.savedAt)}).`);
-  }
+  rebuild();
+  if (has) setStatus(`Đã nạp dữ liệu lưu từ lần trước (lưu lúc ${fmtTime(store.savedAt)}).`);
 });
 </script>
 </body>
