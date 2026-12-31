@@ -86,6 +86,7 @@ tbody tr:hover td{background:#f7fcff}
 tr.total td{font-weight:700;border-top:2px solid var(--navy);background:#fff}
 .dim{color:var(--mute)}
 .pos{color:var(--good);font-weight:600}.neg{color:var(--bad);font-weight:600}
+tr.dayrow .pos,tr.dayrow .neg{font-weight:800}
 .dot{display:inline-block;width:9px;height:9px;border-radius:3px;margin-right:8px;vertical-align:middle}
 .tag{font-size:11px;color:#7a5200;background:#fff1cc;padding:2px 7px;border-radius:999px;margin-left:8px;font-weight:600}
 /* Lịch nhiệt */
@@ -114,11 +115,15 @@ tr.today td:first-child{box-shadow:inset 6px 0 0 var(--navy)}
 tr.today.dayrow td{background:#66CCFF;color:var(--navy);font-weight:700}
 tr.today .in{background:#fff;border-color:#8fd8ff}
 .tag.now{background:var(--navy);color:#fff;margin-left:6px}
-.st{display:inline-block;font-size:12px;padding:2px 9px;border-radius:999px;font-weight:600}
-.st.ok{background:#dff6ec;color:#0f6b52}
-.st.no{background:#fde4e0;color:#a8321f}
-.st.wait{background:#fff1cc;color:#7a5200}
-.st.none{color:var(--mute)}
+tr.dayrow.st-ok td:first-child{box-shadow:inset 8px 0 0 #0F8A6B}
+tr.dayrow.st-no td:first-child{box-shadow:inset 8px 0 0 #D93B2B}
+tr.dayrow.st-wait td:first-child{box-shadow:inset 8px 0 0 #F5A524}
+tr.dayrow td:first-child{font-size:14px;white-space:nowrap}
+.st{display:inline-block;font-size:13px;padding:5px 12px;border-radius:999px;font-weight:700;letter-spacing:.01em;white-space:nowrap;box-shadow:0 1px 2px rgba(12,59,87,.15)}
+.st.ok{background:#0F8A6B;color:#fff}
+.st.no{background:#D93B2B;color:#fff}
+.st.wait{background:#F5A524;color:#0C3B57}
+.st.none{color:var(--mute);font-weight:500;box-shadow:none;background:transparent}
 .setrow{display:flex;gap:18px;flex-wrap:wrap;align-items:flex-end}
 .setrow label{display:grid;gap:6px;font-size:12px;color:var(--ink2)}
 .setrow .in{width:160px}
@@ -1206,19 +1211,20 @@ function renderDiary(){
     const r1 = D.rows[d.d+'|1'] || {}, r2 = D.rows[d.d+'|2'] || {};
     body += row(d, 1, r1) + row(d, 2, r2);
     const isPast = d.dn < todayDn;
-    let st;
-    if (!d.entered) st = isPast ? '<span class="st no">Chưa nhập</span>' : '<span class="st none">—</span>';
-    else if (d.dayT == null) st = '<span class="st none">—</span>';
-    else st = d.actual >= d.dayT ? '<span class="st ok">Đạt</span>' : '<span class="st no">Không đạt</span>';
+    let stKey, stLabel;
+    if (!d.entered){ stKey = isPast ? 'wait' : 'none'; stLabel = isPast ? 'Chưa nhập' : '—'; }
+    else if (d.dayT == null){ stKey = 'none'; stLabel = '—'; }
+    else if (d.actual >= d.dayT){ stKey = 'ok'; stLabel = 'Đạt'; }
+    else { stKey = 'no'; stLabel = 'Không đạt'; }
     const dd = d.actual == null || d.dayT == null ? '' : (d.actual - d.dayT);
-    body += `<tr class="dayrow${d.dn === todayDn ? ' today' : ''}">
-      <td>${ddmm(d.dn)} · tổng ngày</td><td></td><td></td>
+    body += `<tr class="dayrow st-${stKey}${d.dn === todayDn ? ' today' : ''}">
+      <td><span class="st ${stKey}">${stLabel}</span>&nbsp; ${ddmm(d.dn)} · tổng ngày</td><td></td><td></td>
       <td>${d.actual == null ? '—' : fmt(d.actual)}</td>
       <td>${d.pp == null ? '' : fmt(d.pp)}</td><td>${d.pm == null ? '' : fmt(d.pm)}</td>
       <td></td>
       <td>${d.dayT == null ? '—' : fmt(d.dayT)}</td>
       <td class="${dd === '' ? '' : (dd >= 0 ? 'pos' : 'neg')}">${dd === '' ? '' : (dd > 0 ? '+' : '') + fmt(dd)}</td>
-      <td>${st}</td></tr>`;
+      <td></td></tr>`;
   }
   const sumPP = plan.days.reduce((a,x) => a + (x.pp || 0), 0), sumPM = plan.days.reduce((a,x) => a + (x.pm || 0), 0);
   tbl.innerHTML = `<thead><tr><th>Ngày</th><th>Ca</th><th>Nhân viên</th><th>Doanh thu (trừ thẻ)</th><th>PINKPLUS</th><th>PINKMOM</th><th>Ghi chú</th><th>Chỉ tiêu</th><th>Chênh lệch</th><th>Trạng thái</th></tr></thead>
