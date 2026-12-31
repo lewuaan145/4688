@@ -374,6 +374,7 @@ function customerStats(C){
     startDn:C.startDn, endDn:C.endDn, len:C.endDn - C.startDn + 1,
     from:C.minDn, to:C.maxDn, partial: C.maxDn < C.endDn,
     visits, unique:C.named.size, le:C.le, slips:C.slips, active, days:C.days,
+    sum:C.sum, leSum:C.leSum,
     orders, aov: orders ? C.sum / orders : 0,
     aovLe: C.le ? C.leSum / C.le : 0,
     lePct: C.slips ? C.le / C.slips : 0,
@@ -760,7 +761,8 @@ function renderKpis(p){
       {l:'Khách duy nhất', v:fmt(cur.unique), d:'Một người được tính 1 lần trong chu kỳ'},
       {l:'Khách lẻ (lượt)', v:fmt(cur.le), d:`${fmt(cur.slips)} phiếu xuất`},
       {l:'Ngày có khách', v:fmt(cur.active), d:`Trên ${cur.len} ngày của chu kỳ`},
-      {l:'Giá trị TB / đơn', v:fmt(cur.aov)+' đ', d:`${fmt(cur.orders)} đơn (khách-ngày)`}
+      {l:'Giá trị TB / đơn', v:fmt(cur.aov)+' đ', d:`${fmt(cur.orders)} đơn (khách-ngày)`},
+      {l:'Tổng tiền đã chi', v:fmt(cur.sum+cur.leSum)+' đ', d:`${fmt(cur.visits)} lần mua (gồm khách lẻ)`}
     ];
   }
   el.innerHTML = cards.map(c => `<div class="kpi ${c.lead?'lead':''}"><div class="l">${c.l}</div><div class="v">${c.v}</div><div class="d">${c.d}</div></div>`).join('');
@@ -817,8 +819,10 @@ function renderRank(){
   const M = S.find(s => s.key === mSel.value);
   const people = M.people, total = people.length;
   const repeat = people.filter(x => x.n >= 2).length;
-  $('rank-note').textContent = `${fmt(total)} khách có số điện thoại trong ${M.label}, trong đó ${fmt(repeat)} khách quay lại (${total ? pct(repeat/total) : '0%'}). Xếp theo số lần mua trong tháng, rồi đến tổng chi tiêu.` +
-    (M.partial ? ' Tháng chưa đủ chu kỳ nên số lần mua còn thấp.' : '');
+  const money = M.sum + M.leSum;
+  $('rank-note').textContent = `${fmt(total)} khách có số điện thoại trong ${M.label}, trong đó ${fmt(repeat)} khách quay lại (${total ? pct(repeat/total) : '0%'}). ` +
+    `Tổng tháng: ${fmt(M.visits)} lần mua, ${fmt(money)} đ đã chi tiêu. Xếp theo số lần mua, rồi đến tổng chi tiêu.` +
+    (M.partial ? ' Tháng chưa đủ chu kỳ nên số liệu còn thấp.' : '');
 
   const dist = [0,0,0,0];
   people.forEach(x => dist[Math.min(x.n, 4) - 1]++);
@@ -831,11 +835,18 @@ function renderRank(){
 
   store.rankRows = {M, people};
   const rows = tSel.value === 'all' ? people : people.slice(0, +tSel.value);
-  $('rank-table').innerHTML = '<thead><tr><th>Hạng</th><th style="text-align:left">Khách</th><th>SĐT</th><th>Số lần mua</th><th>Số phiếu</th><th>Tổng chi tiêu (đ)</th><th>TB / lần (đ)</th><th>Mua đầu – cuối</th></tr></thead><tbody>' +
-    rows.map((x,i) => `<tr><td>${i+1}</td><td style="text-align:left">${x.name ? esc(x.name) : '<span class="dim">(không tên)</span>'}</td>
+  const namedSlips = people.reduce((a,x) => a + x.slips, 0);
+  const footRow = (label, n, slips, sum, cls='') => `<tr class="${cls}"><td></td><td style="text-align:left">${label}</td><td></td>
+    <td><b>${fmt(n)}</b></td><td>${fmt(slips)}</td><td>${fmt(sum)}</td><td>${fmt(n ? sum/n : 0)}</td><td></td></tr>`;
+  $('rank-table').innerHTML = '<thead><tr><th>Hạng</th><th style="text-align:left">Khách</th><th>SĐT</th><th>Số lần mua</th><th>Số phiếu</th><th>Tổng chi tiêu (đ)</th><th>TB / lần (đ)</th><th>Mua đầu – cuối</th></tr></thead>' +
+    '<tbody>' + rows.map((x,i) => `<tr><td>${i+1}</td><td style="text-align:left">${x.name ? esc(x.name) : '<span class="dim">(không tên)</span>'}</td>
       <td>${x.pkey.startsWith('n:') ? '—' : esc(x.pkey)}</td><td><b>${x.n}</b></td><td>${x.slips}</td>
       <td>${fmt(x.sum)}</td><td>${fmt(x.avg)}</td><td>${ddmm(M.startDn + x.first - 1)} – ${ddmm(M.startDn + x.last - 1)}</td></tr>`).join('') +
-    '</tbody>';
+    '</tbody><tfoot>' +
+    footRow(`Khách có số điện thoại (${fmt(total)} khách)`, M.orders, namedSlips, M.sum) +
+    footRow('Khách lẻ', M.le, M.le, M.leSum) +
+    footRow(`Tổng tháng`, M.visits, M.slips, money, 'total') +
+    '</tfoot>';
 }
 
 function exportRank(){
