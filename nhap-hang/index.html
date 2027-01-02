@@ -4,18 +4,16 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Đối chiếu nhập hàng — Con Cưng</title>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<meta name="theme-color" content="#e9f5ff"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="default"><link rel="manifest" href="manifest.webmanifest"><link rel="apple-touch-icon" href="icon-192.png"><script src="khai-truong/assets/exceljs.min.js"></script><link rel="stylesheet" href="khai-truong/style.css">
 <style>
-  @import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600;700&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap');
-
-  :root{
-    --paper:#EAEEE7;
-    --paper-2:#DEE4DA;
-    --card:#F5F7F2;
-    --ink:#1F2A24;
-    --ink-soft:#54604F;
-    --line:#C4CDBC;
-    --navy:#26392F;
+:root{
+    --paper:#EAF5FE;
+    --paper-2:#DCEEFF;
+    --card:#F8FCFF;
+    --ink:#12314D;
+    --ink-soft:#526D83;
+    --line:#C5DDEC;
+    --navy:#2369A5;
     --stamp-red:#B23A2E;
     --stamp-red-bg:#F5DEDA;
     --stamp-green:#2F6F52;
@@ -26,15 +24,14 @@
     --stamp-blue-bg:#DAE7EC;
     --mono: 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
     --sans: 'IBM Plex Sans', system-ui, -apple-system, "Segoe UI", sans-serif;
-    --radius: 3px;
+    --radius: 10px;
   }
 
   *{box-sizing:border-box;}
   html,body{margin:0;padding:0;}
   body{
     background:var(--paper);
-    background-image:
-      repeating-linear-gradient(0deg, transparent, transparent 27px, rgba(38,57,47,0.035) 28px);
+    background-image:none;
     color:var(--ink);
     font-family:var(--sans);
     line-height:1.45;
@@ -107,13 +104,13 @@
     background:var(--navy);color:#fff;border:none;
     padding:11px 22px;border-radius:var(--radius);cursor:pointer;
   }
-  button.primary:hover{background:#1a2921;}
+  button.primary:hover{background:#1B568C;}
   button.ghost{
     font-family:var(--sans);font-weight:600;font-size:13px;
     background:transparent;color:var(--navy);border:1px solid var(--navy);
     padding:10px 18px;border-radius:var(--radius);cursor:pointer;
   }
-  button.ghost:hover{background:rgba(38,57,47,0.06);}
+  button.ghost:hover{background:rgba(35,105,165,0.06);}
   button.small{
     font-family:var(--mono);font-size:11.5px;
     background:transparent;border:1px solid var(--line);color:var(--ink-soft);
@@ -201,6 +198,31 @@
     z-index:50;
   }
   .toast.show{opacity:1;}
+  /* Khung xanh dương nhạt, tối ưu thao tác trên điện thoại */
+  header.top{align-items:center; padding-bottom:16px;}
+  header.top h1{font-size:24px;}
+  nav.tabs{gap:6px; flex-wrap:wrap;}
+  nav.tabs button{border:1px solid var(--line);border-radius:9px;top:0;min-height:44px;font-family:var(--sans);font-size:13px;padding:9px 13px;}
+  nav.tabs button.active{background:#D8EDFF;color:#154B78;border:1px solid #82B9E9;box-shadow:0 2px 4px #124a7820;}
+  .tab-panel{border-color:var(--line);border-radius:15px;box-shadow:0 4px 18px #1764a00b;}
+  #tab-opening{padding:12px;background:transparent;box-shadow:none;border:0;}
+  .openingLoad{padding:28px;text-align:center;color:var(--ink-soft);}
+  footer.note{font-family:var(--sans);text-align:center;}
+  #tab-check table{min-width:650px;}
+  [hidden]{display:none!important;}
+  @media(max-width:760px){
+    .wrap{padding:19px 12px 44px;}
+    header.top{gap:14px;margin-bottom:16px;}
+    header.top .brand{width:100%;}
+    header.top h1{font-size:22px;}
+    nav.tabs{width:100%;display:grid;grid-template-columns:1fr 1.45fr .82fr;}
+    nav.tabs button{padding:8px 4px;font-size:12px;line-height:1.25;white-space:normal;}
+    .tab-panel{padding:14px;}
+    #tab-opening{padding:0;}
+    textarea{font-size:16px;min-height:150px;}
+    input[type=text]{font-size:16px;}
+    .stamp{font-size:12px;transform:none;}
+  }
 </style>
 </head>
 <body>
@@ -213,6 +235,7 @@
     </div>
     <nav class="tabs">
       <button data-tab="check" class="active">Kiểm tra mới</button>
+      <button data-tab="opening">Nhập hàng khai trương</button>
       <button data-tab="history">Lịch sử</button>
     </nav>
   </header>
@@ -270,6 +293,23 @@
     </div>
   </section>
 
+  <!-- ===== TAB: OPENING ===== -->
+  <section id="tab-opening" class="tab-panel" hidden>
+    <div id="openingLoad" role="status" class="openingLoad">Đang tải công cụ nhập hàng…</div>
+    <div id="openingApp" class="opening-app" hidden><header><div class="brand"><div><h1>Nhập hàng khai trương</h1><span>Scan phiếu & xuất danh sách nhập hàng</span></div></div><span id="offlineStatus" class="pill">Đang tải…</span></header>
+<main>
+<section class="panel"><h2>Thêm phiếu</h2><div class="buttons"><label class="pick"><span class="big">＋</span><strong>Chọn ảnh / PDF</strong><small>JPG · PNG · HEIC · PDF</small><input id="files" type="file" accept="image/*,.heic,.heif,.pdf,application/pdf" multiple></label><label class="pick"><span class="big">◎</span><strong>Chụp ảnh</strong><small>Camera sau</small><input id="camera" type="file" accept="image/*" capture="environment"></label></div><div class="line"><span id="fileCount">Chưa có phiếu</span><button id="clear" class="textbutton" disabled>Xóa tất cả</button></div><div id="queue"></div><div class="hint">Giữ đủ bốn góc giấy và chữ số QTY in rõ. Nhấn xem ảnh để chỉnh vùng cắt.</div>
+<details><summary>Danh mục sản phẩm <span id="catStatus" class="tiny">Chưa nhập</span></summary><p>Nhập CSV hoặc Excel chứa MSP, EAN và tên SP. Chỉ lưu trên thiết bị này, không gửi lên GitHub.</p><input id="catalog" type="file" accept=".csv,.xlsx"><button id="clearCat" class="textbutton">Xóa danh mục</button></details>
+<div class="actions"><button id="makePdf" class="secondary" disabled>Tạo PDF scan</button><button id="start" class="primary" disabled>Đọc & kiểm tra</button></div>
+<div id="progressBox" hidden><div class="line"><strong id="progressText">Đang xử lý</strong><span id="progressCount"></span></div><progress id="progress" max="1" value="0"></progress><button id="stop" class="textbutton">Dừng sau trang hiện tại</button></div><p id="status" role="status" class="status"></p></section>
+<section id="results" class="panel" hidden><div class="sectionhead"><h2>Kết quả</h2><button id="resetResults" class="textbutton">Xóa kết quả</button></div><div class="stats"><div><small>Trang</small><b id="sPages">0</b></div><div><small>Dòng gốc</small><b id="sRows">0</b></div><div><small>MSP đã gộp</small><b id="sItems">0</b></div><div><small>QTY tạm tính</small><b id="sQty">0</b></div></div><div id="sWarnings"></div><div id="pageWarnings"></div><div class="filters"><button id="issuesFilter" class="selected">Cần rà</button><button id="allFilter">Tất cả</button></div><input id="search" class="search" placeholder="Tìm MSP, tên sản phẩm, mã đơn"><div id="rowList"></div><div class="pager"><button id="prev">‹ Trước</button><span id="range"></span><button id="next">Sau ›</button></div><div class="exportBox"><h3>Xuất danh sách nhập hàng</h3><label class="field">Phạm vi xuất<select id="openingOrder"><option value="">Tất cả mã đơn — gộp MSP</option></select></label><button id="exportMaSl" class="primary wide" disabled>Xuất Excel nhập hàng (ma / sl)</button><p id="openingExportHint" class="hint">Mã SP 13 số, SL tổng; sheet Tong SP.</p><div class="actions"><button id="exportDraft" class="secondary" disabled>Excel nháp</button><button id="export" class="secondary" disabled>Excel chi tiết</button></div></div><button id="audit" class="textbutton">Tải nhật ký kiểm tra</button></section>
+<div class="note">OCR không đảm bảo mọi ảnh đều đọc chính xác; cần rà các cảnh báo trước khi xuất chính thức.</div></main>
+<dialog id="cropDialog"><div class="modalhead"><h2>Chỉnh ảnh scan</h2><button class="close" data-close="cropDialog">×</button></div><canvas id="cropCanvas"></canvas><p id="cropText" class="hint">Chọn lại 4 góc theo chiều kim đồng hồ.</p><div class="actions"><button id="pickCorners" class="secondary">Chọn 4 góc</button><button id="fullFrame" class="secondary">Giữ toàn ảnh</button><button id="rotate" class="secondary">Xoay 90°</button></div><label class="field">Chế độ <select id="scanMode"><option value="scan">Scan rõ chữ</option><option value="gray">Xám gốc</option><option value="color">Màu gốc</option></select></label><div class="actions"><button id="previewScan" class="secondary">Xem bản scan</button><button id="saveCrop" class="primary">Xác nhận ảnh</button></div><img id="scanPreview" alt="Bản scan xem trước" hidden></dialog>
+<dialog id="rowDialog"><div class="modalhead"><h2 id="rowTitle">Rà dòng</h2><button class="close" data-close="rowDialog">×</button></div><div id="rowEvidence"></div><div id="rowHints" class="hint"></div><form id="rowForm"><label class="field">Mã đơn<input id="rOrder" required></label><label class="field">MSP (13 số)<input id="rSku" inputmode="numeric" required pattern="[0-9]{13}"></label><button type="button" id="lookupProduct" class="textbutton">Điền EAN và tên từ danh mục</button><label class="field">EAN<input id="rEan" required></label><label class="field">Tên SP<input id="rName" required></label><label class="field">QTY in trên phiếu<input id="rQty" inputmode="numeric" required pattern="[0-9]{1,3}"></label><button class="primary wide" type="submit">Xác nhận dòng</button></form></dialog>
+<dialog id="pageDialog"><div class="modalhead"><h2 id="pageTitle">Rà trang</h2><button class="close" data-close="pageDialog">×</button></div><img id="pageEvidence" alt="Ảnh trang"><form id="pageForm"><label class="field">Mã đơn<input id="pOrder" required></label><label class="field">Trang in<input id="pNumber" type="number" min="1" required></label><label class="field">Tổng trang<input id="pTotal" type="number" min="1" required></label><div class="hint">Chỉ xác nhận nếu không thiếu dòng. Nếu không đọc được bảng, cần scan lại.</div><button class="primary wide" type="submit">Xác nhận trang</button></form></dialog>
+</div>
+  </section>
+
   <!-- ===== TAB: HISTORY ===== -->
   <section id="tab-history" class="tab-panel" hidden>
     <div class="toolbar">
@@ -282,7 +322,7 @@
   </section>
 
   <footer class="note">
-    Dữ liệu chỉ lưu trong trình duyệt của bạn (localStorage) — không gửi lên máy chủ nào.
+    Dữ liệu lưu trên thiết bị của bạn — không gửi lên máy chủ.
   </footer>
 </div>
 
@@ -412,7 +452,7 @@ function renderStamp(rows){
 
   let stampClass = 'ok', stampText = 'KHỚP HOÀN TOÀN';
   if(rows.some(r=>r.trangThai==='Không về hàng')){ stampClass='bad'; stampText='CÓ SP KHÔNG VỀ HÀNG'; }
-  else if(totalLech !== 0){ stampClass='warn'; stampText='CÓ CHÊNH LỆCH'; }
+  else if(soLuongMismatch !== 0){ stampClass='warn'; stampText='CÓ CHÊNH LỆCH'; }
 
   $('#stampRow').innerHTML = `
     <div class="stat"><div class="n">${rows.length}</div><div class="l">Mã SP</div></div>
@@ -602,25 +642,38 @@ function copyResult(){
   });
 }
 
-function exportKienExcel(){
-  if(!currentKienList || currentKienList.length===0){
-    toast('Chưa có dữ liệu Theo kiện để xuất — so sánh trước đã nhé.');
-    return;
-  }
-  const data = currentKienList.map(r=>[r.msp, r.sl]);
-  const ws = XLSX.utils.aoa_to_sheet([['ma','sl'], ...data]);
-  ws['!cols'] = [{wch:16},{wch:10}];
-  const wb = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(wb, ws, 'Tong SP');
-  const label = ($('#phieuLabel').value.trim() || 'phieu').replace(/[\\/:*?"<>|]/g,'-');
-  XLSX.writeFile(wb, `tong-sp-theo-kien_${label}.xlsx`);
-  toast('Đã xuất file Excel');
+async function exportKienExcel(){
+  if(!currentKienList || !currentKienList.length){toast('Chưa có dữ liệu Theo kiện để xuất — so sánh trước đã nhé.');return;}
+  try{
+    const wb=new ExcelJS.Workbook(), ws=wb.addWorksheet('Tong SP');
+    ws.addRow(['ma','sl']);ws.getColumn(1).width=16;ws.getColumn(2).width=10;
+    ws.getColumn(1).numFmt='@';ws.getColumn(2).numFmt='0';
+    for(const r of currentKienList)ws.addRow([String(r.msp),Number(r.sl)]);
+    const label=($('#phieuLabel').value.trim()||'phieu').replace(/[\\/:*?"<>|]/g,'-');
+    const bytes=await wb.xlsx.writeBuffer(),url=URL.createObjectURL(new Blob([bytes],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}));
+    const link=document.createElement('a');link.href=url;link.download='tong-sp-theo-kien_'+label+'.xlsx';document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);
+    toast('Đã xuất file Excel');
+  }catch(e){toast('Không xuất được Excel: '+e.message);}
 }
-
+let openingLoadPromise=null;
+function loadScript(src){return new Promise((resolve,reject)=>{const el=document.createElement('script');el.src=src;el.onload=resolve;el.onerror=()=>reject(new Error('Không tải được '+src));document.head.append(el);});}
+function initOpening(){
+  if(openingLoadPromise)return openingLoadPromise;
+  openingLoadPromise=(async()=>{
+    try{
+      for(const file of ['tesseract.min.js','zxing.js','pdf-lib.min.js','heic2any.min.js'])await loadScript('khai-truong/assets/'+file);
+      await import('./khai-truong/app.js');
+      $('#openingApp').hidden=false;$('#openingLoad').hidden=true;
+    }catch(e){$('#openingLoad').textContent='Không tải được công cụ. Hãy kiểm tra mạng và tải lại trang. '+e.message;openingLoadPromise=null;}
+  })();
+  return openingLoadPromise;
+}
 function switchTab(name){
   $$('nav.tabs button').forEach(b=> b.classList.toggle('active', b.dataset.tab===name));
   $('#tab-check').hidden = name!=='check';
   $('#tab-history').hidden = name!=='history';
+  $('#tab-opening').hidden = name!=='opening';
+  if(name==='opening')initOpening();
 }
 
 /* ============ INIT ============ */
@@ -644,6 +697,7 @@ $$('nav.tabs button').forEach(b=>{
 });
 
 renderHistoryList();
+if('serviceWorker' in navigator)navigator.serviceWorker.register('./sw.js').catch(()=>{});
 </script>
 </body>
 </html>

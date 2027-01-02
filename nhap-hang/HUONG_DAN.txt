@@ -1,0 +1,35 @@
+BẢNG KIỂM PHIẾU NHẬP — THÊM TAB NHẬP HÀNG KHAI TRƯƠNG
+V1.0.1 — 02/01/2027
+
+CÀI LÊN GITHUB PAGES
+1. Sao lưu index.html hiện tại trong repo.
+2. Giải nén file ZIP. Upload TẤT CẢ nội dung của ZIP vào thư mục gốc repo đang dùng, giữ đúng cấu trúc thư mục khai-truong. Thay index.html cũ. Không chỉ upload index.html vì cần bộ OCR và Excel đi kèm.
+3. Nếu đã bật GitHub Pages, tiếp tục dùng URL cũ. Nếu chưa, Settings > Pages > Deploy from a branch > main > /(root) > Save.
+4. Mở URL bằng Safari trên iPhone. Lần đầu cần mạng để tải/cache bộ công cụ, chờ tab Nhập hàng khai trương báo "Offline sẵn sàng". Có thể thêm vào màn hình chính.
+5. Nếu phiên cũ còn xuất hiện, tải lại trang sau khi GitHub Pages cập nhật. Dữ liệu lịch sử giữ nguyên khóa localStorage cũ; OCR lưu IndexedDB riêng trên thiết bị.
+
+CÁCH DÙNG TAB NHẬP HÀNG KHAI TRƯƠNG
+- Nhập danh mục MSP/EAN/tên đã cung cấp riêng từ thiết bị (không upload lên repo công khai).
+- Thêm ảnh/PDF hoặc chụp ảnh. Xem khung cắt, xác nhận, tạo PDF scan nếu cần.
+- Nhấn Đọc & kiểm tra; rà các dòng/trang còn cảnh báo.
+- Xuất Excel nhập hàng (ma / sl): sheet Tong SP, chỉ 2 cột ma (text giữ đủ MSP 13 số) và sl (số). 
+  + Tất cả mã đơn: mỗi MSP 1 dòng, cộng tổng giữa các đơn.
+  + Chọn mã đơn: chỉ tổng MSP của đơn được chọn.
+- Excel chi tiết: giữ 5 cột mã đơn, MSP, EAN, tên SP, QTY và chia sheet theo mã đơn.
+- Không xuất Excel chính thức khi còn cảnh báo, thiếu/trùng trang, dữ liệu thiếu. Bản nháp dùng đối chiếu, không nhập kho.
+- Dữ liệu ảnh/PDF, danh mục và kết quả xử lý tại máy; không gửi lên AI hoặc máy chủ OCR. Dữ liệu có thể bị thiết bị xóa khi dọn bộ nhớ trình duyệt.
+
+KIỂM THỬ
+- Chromium mô phỏng điện thoại 390x844, dưới đường dẫn repo /nhap-hang/, tắt mạng sau khi cache.
+- Tab gốc kiểm tra mới, xem lịch sử, xuất Excel: đạt. File Tong SP gồm đúng ma, sl. Giữ số 0 đầu.
+- Kịch bản tổng lệch bằng 0 dù 2 SP chênh lệch: hiển thị đúng CÓ CHÊNH LỆCH.
+- PDF mẫu 2 đơn: 6 dòng, 4 dòng chi tiết gộp, tổng QTY 53.
+  + Excel tổng ma/sl: 0001234567890 = 23, 1234567890001 = 30; tổng 53.
+  + Excel đơn đầu: 0001234567890 = 11, 1234567890001 = 14; tổng 25.
+  + Excel chi tiết: 2 sheet, đúng 5 cột.
+- Ảnh JPG + HEIC mẫu: tạo PDF 2 trang; OCR tổng QTY 53; khóa xuất khi còn 6 cảnh báo, sau khi xác nhận xuất đúng ma/sl giống mẫu PDF.
+- Chuyển tab giữ kết quả; không có lỗi JavaScript trong bài test.
+- Bộ máy OCR kế thừa bản V1.0.7, trước đó khớp 720/720 ô trên 8 trang thật đã đối chiếu; bản tích hợp kiểm thử lại bằng mẫu 2 đơn, chưa chạy lại toàn bộ 70 trang và chưa dùng iPhone vật lý.
+- Chưa tự triển khai lên repo GitHub thật.
+
+Thư mục khai-truong/sample chứa mẫu giả lập để thử, không chứa danh mục/phiếu thật.
