@@ -29,6 +29,17 @@ let l=x?x.l+xoff:median(trans)-w*.063,r=x?x.r+xoff:median(trans)+w*.063;
 if(r-l<w*.09||r-l>w*.16){let t=trans.filter(v=>Math.abs(v-median(trans))<w*.076);if(t.length>15){l=t[0];r=t.at(-1)}else{l=w*.55;r=w*.67}}
 out.push({y,lo,hi,sku:x?.v||'',l,r})}
 if(out.length<2)return out;gap=median(out.slice(1).map((r,i)=>r.y-out[i].y));while(out.length>2&&out[1].y-out[0].y>gap*1.75&&!out[0].sku)out.shift();while(out.length>2&&out.at(-1).y-out.at(-2).y>gap*1.75&&!out.at(-1).sku)out.pop();return out}
+// A solid dark printed column heading can mimic a barcode band. Only exclude
+// a non-barcode band in the page's header or footer when the neighbouring
+// normal product rows establish spacing and the band is a broad printed block.
+function trimPrintedHead(c,rows){
+  if(rows.length<4||rows[0].sku||!rows[1].sku||!rows[2].sku||rows[0].y>c.height*.070)return rows;
+  let g=median(rows.slice(2).map((r,i)=>r.y-rows[i+1].y));
+  if(g<=0||rows[1].y-rows[0].y>g*1.4||rows[1].y-rows[0].y<g*.60)return rows;
+  const density=(l,r)=>{let a=gray(crop(c,l*c.width,rows[0].y-g*.17,r*c.width,rows[0].y+g*.17));return a.reduce((s,v)=>s+(v<140),0)/a.length};
+  if(density(.31,.48)>.38&&density(.73,.89)>.37&&density(.34,.90)>.43)return rows.slice(1);
+  return rows;
+}
 function orientScore(rows){return rows.length+4*rows.filter(x=>x.sku).length}
 function interp(valid,y,key){if(valid.length===1)return valid[0][key];let j=valid.findIndex(z=>z.y>=y);if(j<=0)j=j===0?1:valid.length-1;let a=valid[j-1],b=valid[j];return a[key]+(b[key]-a[key])*((y-a.y)/(b.y-a.y||1))}
 function autocontrast(c){let a=gray(c),bins=new Uint32Array(256);for(let v of a)bins[v]++;let lo=0,hi=255,n=0;while(lo<255&&(n+=bins[lo])<a.length*.01)lo++;n=0;while(hi>lo&&(n+=bins[hi])<a.length*.01)hi--;let o=ctx(c).createImageData(c.width,c.height);for(let j=0,k=0;j<a.length;j++,k+=4){let v=clamp((a[j]-lo)*255/Math.max(20,hi-lo),0,255);o.data[k]=o.data[k+1]=o.data[k+2]=v;o.data[k+3]=255}ctx(c).putImageData(o,0,0);return c}
@@ -47,6 +58,23 @@ function shapeScore(t,s){let best={score:-1,pr:0,recall:0};for(let dy=-12;dy<=12
 function recheckShapes(c,geom,rows){let templates=[];for(let [i,r] of rows.entries())if(r.qty!=null&&!r.issues.includes('QTY')&&r.qtyGlyphs&&r.candidates.qty.filter(z=>z.v===String(r.qty)&&z.q>=80).length>=3){let m=digitPatch(c,geom[i]);if(m.pts.length>60)templates.push([String(r.qty),m])}if(!templates.length)return;for(let [i,r] of rows.entries()){if(!r.issues.includes('QTY'))continue;let t=digitPatch(c,geom[i]);if(t.pts.length<30)continue;let values=new Map();for(let [v,m] of templates){let d=shapeScore(t,m);if(d.score>(values.get(v)?.score??-1))values.set(v,d)}let rank=[...values].sort((a,b)=>b[1].score-a[1].score),[v,d]=rank[0],margin=d.score-(rank[1]?.[1].score||0);for(let [x,a] of rank.slice(0,3))r.candidates.qty.push(candidate(x,Math.round(a.score*1000)/10,'page_shape'));r.qtyShape={score:d.score,margin,precision:d.pr,recall:d.recall};if(!r.qtyGlyphs&&((d.score>=.91&&margin>=.055&&d.pr>=.95&&d.recall>=.70)||(d.score>=.90&&margin>=.12&&d.pr>=.93&&d.recall>=.70&&r.candidates.qty.some(z=>z.v===v&&z.method!=='page_shape')))){let strong=r.candidates.qty.filter(z=>z.v===String(r.qty)&&z.q>=90&&z.method!=='page_shape').length;if(strong<2){r.qtyBeforeRecheck=r.qty;r.qty=Number(v)}}}
 }
 function tokenOverlap(a,b){let tok=x=>new Set(norm(x).normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().match(/[a-z0-9]{2,}/g)||[]),x=tok(a),y=tok(b),n=[...x].filter(k=>y.has(k)).length;return n>=4&&n/Math.max(1,x.size)>=.70}
+// Suggestions require independent printed evidence, not catalog alone.
+// They remain flagged so a user must compare the scanned row before export.
+function suggestCatalog(out,cand,catalog){
+  const tokens=v=>new Set(norm(v).normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().match(/[a-z0-9]{2,}/g)||[]);
+  let read=tokens(out.name);if(read.size<4)return null;
+  const dist=(a,b)=>a.length===b.length?[...a].reduce((n,x,i)=>n+(x!==b[i]),0):99;
+  let choices=[];
+  for(let [sku,known] of catalog){
+    let name=tokens(known.name),common=[...name].filter(v=>read.has(v)).length;
+    if(common<4||common/Math.max(name.size,1)<.34)continue;
+    let exact=cand.ean.some(z=>compact(z.v)===compact(known.ean)&&z.q>=85),
+      nearEan=/^\d{8,14}$/.test(known.ean)&&cand.ean.some(z=>z.q>=70&&dist(compact(z.v),compact(known.ean))<=1),
+      nearSku=cand.sku.filter(z=>z.method!=='barcode'&&z.q>=75&&MSP.test(z.v)&&dist(z.v,sku)<=1).length>=2;
+    if(exact||nearEan&&nearSku)choices.push({sku,...known,exact,common});
+  }
+  if(choices.length!==1)return null;return choices[0];
+}
 const candidate=(v,q,method)=>({v,q,method});
 function cells(words,n,join=''){return Array.from({length:n},(_,i)=>{let a=words.filter(z=>Math.floor(z.y/100)===i).sort((a,b)=>a.x-b.x);return {v:a.map(z=>z.v).join(join),q:a.length?a.reduce((s,z)=>s+z.q,0)/a.length:0}})}
 function choose(cs,kind){let valid=v=>kind==='sku'?MSP.test(v):kind==='qty'?qtyOK(v):kind==='ean'?/^[A-Za-z0-9][A-Za-z0-9-]{3,23}$/.test(v):!!v,good=cs.filter(z=>valid(z.v));if(!good.length)return {v:'',ok:false};let scores={};for(let z of good){let p=z.method==='barcode'?100:z.method==='clean'?2.5:z.method==='roi'?2.2:1.4;scores[z.v]=(scores[z.v]||0)+p*(.4+.6*z.q/100)*(kind==='ean'&&validEan(z.v)?1.3:1)}let v=Object.keys(scores).sort((a,b)=>scores[b]-scores[a])[0],support=good.filter(z=>z.v===v);return {v,ok:support.some(z=>z.method==='barcode')||support.length>=2&&support.some(x=>x.q>=75)&&!good.some(x=>x.v!==v&&x.q>=65)}}
@@ -54,6 +82,7 @@ async function getOrder(c,rows){let w=c.width,h=c.height,y=rows[0].y,g=rows[0].g
 async function getFooter(c){for(let [x,y,p] of [[.55,.925,11],[.48,.88,11],[.50,.88,6],[.50,.88,7]]){let d=await recog(crop(c,c.width*x,c.height*y,c.width,c.height),p);let m=d.v.match(/Page\s*(\d+)\s*of\s*(\d+)/i);if(m)return [Number(m[1]),Number(m[2])]}return null}
 async function vectorPage(c,catalog,meta){let a=c.pdfText;if(!a?.length)return null;let headers=a.filter(t=>t.y<.1).map(t=>t.v).join(' ');if(!/SKU/i.test(headers)||!/EAN/i.test(headers)||!/Qty/i.test(headers))return null;let ord=[...new Set(a.map(t=>t.v).filter(v=>ORDER.test(v)))];let footer=a.filter(t=>t.y>.9).map(t=>t.v).join(' ').match(/Page\s*(\d+)\s*of\s*(\d+)/i);let sku=a.filter(t=>t.x>.32&&t.x<.52&&MSP.test(t.v));if(ord.length!==1||!footer||!sku.length)return null;let rows=[];for(let [i,r] of sku.entries()){let e=a.filter(t=>Math.abs(t.y-r.y)<.009&&t.x>.62&&t.x<.80),q=a.filter(t=>Math.abs(t.y-r.y)<.009&&t.x>.80&&qtyOK(t.v));let name=a.filter(t=>t.x>=r.x-.015&&t.x<.9&&t.y>r.y+.008&&t.y<Math.min((sku[i+1]?.y||.92)-.006,r.y+.06)).sort((x,y)=>x.y-y.y||x.x-y.x).map(t=>t.v).join(' ');if(e.length!==1||q.length!==1||!name)return null;let known=catalog.get(r.v),issues=[];if(known&&(known.ean!==e[0].v||norm(known.name)!==norm(name)))issues.push('Danh mục khác dữ liệu PDF');rows.push({order:ord[0],sku:r.v,ean:e[0].v,name,qty:Number(q[0].v),row:i+1,box:[Math.round(c.width*.32),Math.round(c.height*(r.y-.02)),c.width,Math.round(c.height*(r.y+.055))],issues,verified:false,candidates:{sku:[candidate(r.v,100,'PDF text')],ean:[candidate(e[0].v,100,'PDF text')],qty:[candidate(q[0].v,100,'PDF text')]}})}let bars=await findRows(c);if(bars.length!==rows.length||bars.some((b,i)=>b.sku!==rows[i].sku))return null;return {...meta,order:ord[0],printed:[+footer[1],+footer[2]],rows,issues:[],verified:false,width:c.width,height:c.height,image:await blob(c,'image/jpeg',.87)}}
 export async function scanPage(c,catalog,meta={},progress=()=>{}){if(c.pdfText){let p=await vectorPage(c,catalog,meta);if(p)return p}if(!worker)throw Error('Chưa khởi tạo OCR');let rows=await findRows(c);if(rows.filter(r=>r.sku).length<2){let rev=rotate(c,180),r=await findRows(rev);if(orientScore(r)>orientScore(rows)){c=rev;rows=r}}
+rows=trimPrintedHead(c,rows);
 let page={...meta,order:'',printed:null,rows:[],issues:[],verified:false,width:c.width,height:c.height};page.image=await blob(c,'image/jpeg',.87);
 if(!rows.length){page.issues.push('Không nhận ra bảng. Scan lại hoặc chỉnh góc.');return page}let mats;try{mats=matsFor(c,rows)}catch(e){page.issues.push(e.message);return page}
 let gap=mats.gap,n=rows.length,order=await getOrder(c,rows),footer=await getFooter(c);page.order=order.v;page.printed=footer;if(!order.ok)page.issues.push('Mã đơn cần xác nhận');if(!footer)page.issues.push('Số trang in không rõ');if(rows.slice(1).some((r,i)=>r.y-rows[i].y>gap*1.45||r.y-rows[i].y<gap*.65))page.issues.push('Khoảng cách dòng bất thường, kiểm tra thiếu dòng');
@@ -69,7 +98,9 @@ cand[k]=cs}
 let known=catalog.get(out.sku);if(!known){let matches=[...catalog.entries()].filter(([m,v])=>cand.sku.some(z=>z.v===m)||cand.ean.some(z=>compact(z.v)===compact(v.ean))&&cand.sku.some(z=>MSP.test(z.v)&&[...z.v].filter((x,i)=>x!==m[i]).length<=1));if(!r.sku&&matches.length===1){out.sku=matches[0][0];known=matches[0][1];if(!out.issues.includes('MSP'))out.issues.push('MSP')}}
 if(known){let match=cand.ean.some(z=>compact(z.v)===compact(known.ean)),conflict=cand.ean.some(z=>validEan(z.v)&&z.v!==known.ean&&z.q>=90);out.ean=known.ean;out.name=known.name;out.catalogUsed=true;if(match&&!conflict)out.issues=out.issues.filter(x=>x!=='EAN');if(!match&&!out.issues.includes('EAN'))out.issues.push('EAN');if(match&&cand.sku.some(x=>x.v===out.sku&&x.q>=65))out.issues=out.issues.filter(x=>x!=='MSP')}
 else{let a=data.name?.[i]||{v:'',q:0};out.name=norm(a.v);if(!out.name||a.q<85){let rr=await recog(mats.raw.name[i],7);if(rr.v.length>out.name.length)out.name=rr.v}if(!out.issues.includes('Tên SP'))out.issues.push('Tên SP');if(!r.sku){let matches=[...catalog.entries()].filter(([m,v])=>cand.ean.some(z=>z.v===v.ean&&z.q>=85)&&tokenOverlap(out.name,v.name));if(matches.length===1){out.sku=matches[0][0];out.ean=matches[0][1].ean;out.name=matches[0][1].name;out.catalogUsed=true;if(!out.issues.includes('MSP'))out.issues.push('MSP');out.issues=out.issues.filter(x=>x!=='Tên SP')}}}
+if(!catalog.has(out.sku)&&catalog.size){let fix=suggestCatalog(out,cand,catalog);if(fix){out.catalogSuggestion={sku:out.sku,ean:out.ean,name:out.name};out.sku=fix.sku;out.ean=fix.ean;out.name=fix.name;out.catalogUsed=true;out.issues=out.issues.filter(x=>x!=='Tên SP');for(let k of ['MSP','EAN'])if(!out.issues.includes(k))out.issues.push(k);out.issues.push('Đề xuất danh mục — cần đối chiếu ảnh');cand.sku.push(candidate(fix.sku,0,'catalog_suggestion'));cand.ean.push(candidate(fix.ean,0,'catalog_suggestion'))}}
 if(!ORDER.test(out.order))out.issues.push('Mã đơn');page.rows.push(out)}
 recheckShapes(c,rows,page.rows);return page}
 export function reconcilePages(pages){let groups=new Map();for(let p of pages){if(!ORDER.test(p.order))continue;let arr=groups.get(p.order)||[];arr.push(p);groups.set(p.order,arr)}
 for(let [o,ps] of groups){let totals=[...new Set(ps.filter(p=>p.printed).map(p=>p.printed[1]))],nums=ps.filter(p=>p.printed).map(p=>p.printed[0]);if(totals.length===1&&totals[0]<=10000&&ps.length===totals[0]&&nums.length===ps.length-1&&new Set(nums).size===nums.length){let miss=Array.from({length:totals[0]},(_,i)=>i+1).filter(n=>!nums.includes(n)),p=ps.find(p=>!p.printed);if(miss.length===1){p.printed=[miss[0],totals[0]];p.issues.push('Suy ra trang từ chuỗi, cần xác nhận')}}}return pages}
+

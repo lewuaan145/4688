@@ -1,5 +1,5 @@
 BẢNG KIỂM PHIẾU NHẬP — THÊM TAB NHẬP HÀNG KHAI TRƯƠNG
-V1.0.1 — 02/01/2027
+V1.1.0 — 02/01/2027 · NÂNG CẤP SCAN ẢNH
 
 CÀI LÊN GITHUB PAGES
 1. Sao lưu index.html hiện tại trong repo.
@@ -10,7 +10,10 @@ CÀI LÊN GITHUB PAGES
 
 CÁCH DÙNG TAB NHẬP HÀNG KHAI TRƯƠNG
 - Nhập danh mục MSP/EAN/tên đã cung cấp riêng từ thiết bị (không upload lên repo công khai).
-- Thêm ảnh/PDF hoặc chụp ảnh. Xem khung cắt, xác nhận, tạo PDF scan nếu cần.
+- Chọn ảnh/PDF hoặc Chụp ảnh. Chụp đủ 4 góc giấy, giữ máy song song, lấy nét vào chữ QTY. Xử lý tự động: tìm mép giấy, chỉnh phối cảnh, làm sáng nền, giảm bóng đổ, tăng tương phản/nét chữ.
+- Một ảnh: tự mở Bản scan. Nhiều ảnh: nhấn Xem từng ảnh. Chọn Chỉnh 4 góc để kéo các chấm xanh; Tự tìm mép để khôi phục phát hiện; Chạm 4 góc để chọn lại; Toàn ảnh nếu đã crop chuẩn.
+- Dùng bộ lọc Scan tự động mặc định, có Đen trắng, Xám gốc, Màu gốc. Xoay 90° nếu ảnh ngược. Kiểm tra đủ mép và QTY rồi Xác nhận bản scan.
+- Tạo PDF A4 nếu cần. Bản scan JPEG chất lượng 97% được dùng cho cả PDF và OCR trực tiếp. Không phải gửi ảnh lên máy chủ. 
 - Nhấn Đọc & kiểm tra; rà các dòng/trang còn cảnh báo.
 - Xuất Excel nhập hàng (ma / sl): sheet Tong SP, chỉ 2 cột ma (text giữ đủ MSP 13 số) và sl (số). 
   + Tất cả mã đơn: mỗi MSP 1 dòng, cộng tổng giữa các đơn.
@@ -19,17 +22,18 @@ CÁCH DÙNG TAB NHẬP HÀNG KHAI TRƯƠNG
 - Không xuất Excel chính thức khi còn cảnh báo, thiếu/trùng trang, dữ liệu thiếu. Bản nháp dùng đối chiếu, không nhập kho.
 - Dữ liệu ảnh/PDF, danh mục và kết quả xử lý tại máy; không gửi lên AI hoặc máy chủ OCR. Dữ liệu có thể bị thiết bị xóa khi dọn bộ nhớ trình duyệt.
 
-KIỂM THỬ
-- Chromium mô phỏng điện thoại 390x844, dưới đường dẫn repo /nhap-hang/, tắt mạng sau khi cache.
-- Tab gốc kiểm tra mới, xem lịch sử, xuất Excel: đạt. File Tong SP gồm đúng ma, sl. Giữ số 0 đầu.
-- Kịch bản tổng lệch bằng 0 dù 2 SP chênh lệch: hiển thị đúng CÓ CHÊNH LỆCH.
-- PDF mẫu 2 đơn: 6 dòng, 4 dòng chi tiết gộp, tổng QTY 53.
-  + Excel tổng ma/sl: 0001234567890 = 23, 1234567890001 = 30; tổng 53.
-  + Excel đơn đầu: 0001234567890 = 11, 1234567890001 = 14; tổng 25.
-  + Excel chi tiết: 2 sheet, đúng 5 cột.
-- Ảnh JPG + HEIC mẫu: tạo PDF 2 trang; OCR tổng QTY 53; khóa xuất khi còn 6 cảnh báo, sau khi xác nhận xuất đúng ma/sl giống mẫu PDF.
-- Chuyển tab giữ kết quả; không có lỗi JavaScript trong bài test.
-- Bộ máy OCR kế thừa bản V1.0.7, trước đó khớp 720/720 ô trên 8 trang thật đã đối chiếu; bản tích hợp kiểm thử lại bằng mẫu 2 đơn, chưa chạy lại toàn bộ 70 trang và chưa dùng iPhone vật lý.
-- Chưa tự triển khai lên repo GitHub thật.
+KIỂM THỬ V1.1.0
+1. 4 ảnh mô phỏng được tạo từ 4 trang thật của PDF CamScanner đã gửi từ trước, biến đổi phối cảnh và ánh sáng/bóng đổ; dùng danh mục 841 MSP riêng để đối chiếu. Không phải ảnh mới chụp bằng camera thật.
+   - Cả 4 trường hợp trước đây: 53 dòng nhận ra, tổng QTY đọc được 282.
+   - Bản mới: 72/72 dòng, 360/360 ô đúng so với dữ liệu đã đối chiếu; tổng QTY 374/374. 4/4 mã đơn và số trang in đúng.
+   - Chi tiết: trang thử 1: 18 dòng, QTY 72; trang thử 2: 18 dòng, QTY 58; trang thử 3: 18 dòng, QTY 77; trang thử 4: 18 dòng, QTY 167.
+   - 9 dòng vẫn cần rà, trong đó 3 dòng có đề xuất đối chiếu danh mục khi mã in mờ. Dữ liệu đề xuất không được coi là đã xác nhận. Không tự xóa dòng nghi ngờ hoặc bỏ cảnh báo.
+2. Chromium mô phỏng điện thoại 390x844, dưới đường dẫn repo /nhap-hang/, tắt mạng sau khi cache.
+   - Tab kiểm phiếu cũ + lịch sử + Excel chuẩn ma/sl: đạt.
+   - PDF mẫu 2 đơn: 6 dòng, 4 dòng chi tiết gộp, tổng QTY 53; 3 hình thức xuất Excel đúng.
+   - JPG + HEIC mẫu: tạo PDF 2 trang A4; OCR tổng QTY 53; khóa xuất khi còn cảnh báo; xác nhận rồi xuất đúng ma/sl như mẫu PDF.
+   - Luồng một ảnh từ nút Chụp ảnh: tự mở bản scan, đổi bộ lọc, chỉnh lại góc và xuất PDF A4: đạt trên dữ liệu mẫu.
+   - Giữ trạng thái khi chuyển tab; không có lỗi JavaScript trong bài test tích hợp.
+3. Chưa kiểm thử iPhone vật lý hoặc ảnh chụp thực tế chưa qua CamScanner; không thể khẳng định độ chính xác 100% với mọi ảnh. Bản này chưa triển khai lên GitHub thật. Ảnh mất nét, lóa, mất góc hoặc chữ bị che phải chụp lại.
 
-Thư mục khai-truong/sample chứa mẫu giả lập để thử, không chứa danh mục/phiếu thật.
+Thư mục khai-truong/sample chứa mẫu giả lập, không chứa danh mục/phiếu thật.
